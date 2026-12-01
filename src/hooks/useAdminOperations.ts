@@ -62,10 +62,14 @@ export function useAdminOperations(kind: string) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  const settledQuery = useRef<{ kind: string; filters: Record<string, unknown> } | null>(null);
   const refresh = useCallback(async () => {
     const request = ++generation.current;
     setIsLoading(true);
     try {
+      if (kind === "orders" && filters.dateFrom && filters.dateTo && String(filters.dateFrom) > String(filters.dateTo)) {
+        throw new Error("From date must be on or before To date.");
+      }
       const r =
         kind === "orders"
           ? await getAdminOrders(filters)
@@ -73,6 +77,7 @@ export function useAdminOperations(kind: string) {
             ? await getAdminPayments(filters)
             : await getAuditLogs(filters);
       if (request !== generation.current) return;
+      settledQuery.current = { kind, filters };
       const payload = r.data as any;
       setRows(kind === "audit" ? payload || [] : payload?.rows || []);
       setTotal(
@@ -81,6 +86,7 @@ export function useAdminOperations(kind: string) {
       setError(r.error?.message || "");
     } catch (cause) {
       if (request !== generation.current) return;
+      settledQuery.current = { kind, filters };
       setRows([]);
       setTotal(0);
       setError(
@@ -119,15 +125,17 @@ export function useAdminOperations(kind: string) {
       persistFilters(next, key === "search");
       return next;
     });
+  // Hide the previous query's snapshot immediately, including the debounce.
+  const matchesQuery = settledQuery.current?.kind === kind && settledQuery.current?.filters === filters;
   return {
-    rows,
+    rows: matchesQuery ? rows : [],
     filters,
     setFilter,
     search: String(filters.search || ""),
     setSearch: (value: string) => setFilter("search", value),
-    total,
-    isLoading,
-    error,
+    total: matchesQuery ? total : 0,
+    isLoading: isLoading || !matchesQuery,
+    error: matchesQuery ? error : "",
     refresh,
   };
 }
