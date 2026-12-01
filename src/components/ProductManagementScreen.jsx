@@ -1,3 +1,4 @@
+import ModifierManagement from './admin/ModifierManagement';
 import React, {
   useDeferredValue,
   useEffect,
@@ -45,6 +46,7 @@ export default function ProductManagementScreen({
   const manager = useProductManagement(
     !permissions || permissions.includes("category.view"),
   );
+  const [modifierProduct, setModifierProduct] = useState(null);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [file, setFile] = useState(null);
@@ -422,6 +424,7 @@ export default function ProductManagementScreen({
                           </td>
                           <td>
                             <div className="admin-table-actions">
+                              {canEdit && <button type="button" className="admin-button admin-button-secondary" onClick={() => setModifierProduct(product)}>Modifiers</button>}
                               <button
                                 type="button"
                                 className="admin-button admin-button-secondary"
@@ -581,6 +584,7 @@ export default function ProductManagementScreen({
         />
       )}
 
+      {modifierProduct && <ModifierManagement product={modifierProduct} onClose={() => setModifierProduct(null)} />}
       {editing && (
         <AccessibleDialog
           title={

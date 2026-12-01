@@ -41,10 +41,14 @@ Deno.serve(async (request) => {
       DEVICE_AUTHENTICATION_INVALID: 'Device authentication is invalid. Activate this device again.',
       STAFF_OUTLET_ACCESS_DENIED: 'Staff does not have access to this branch.',
       STAFF_TERMINAL_ACCESS_DENIED: 'Staff is not assigned to this terminal.',
+      STAFF_ALREADY_ACTIVE_ON_TERMINAL: 'This staff member is already signed in on another terminal.',
       PIN_LOCKED: 'This PIN is temporarily locked. Try again in five minutes.',
       PIN_SETUP_REQUIRED: 'Set a staff PIN before signing in.', INVALID_PIN: 'The PIN is incorrect.',
     };
-    return json(code === 'PIN_LOCKED' ? 423 : code === 'PIN_SETUP_REQUIRED' ? 409 : code === 'INVALID_PIN' ? 401 : 403, { error: messages[code] || 'Staff login was denied.', code });
+    const status = code === 'PIN_LOCKED' ? 423
+      : ['PIN_SETUP_REQUIRED', 'STAFF_ALREADY_ACTIVE_ON_TERMINAL'].includes(code) ? 409
+      : code === 'INVALID_PIN' ? 401 : 403;
+    return json(status, { error: messages[code] || 'Staff login was denied.', code });
   }
   const staffSession = verification.staffSession;
   if (!staffSession) return json(403, { error: 'The branch, terminal or staff is unavailable.', code: 'TERMINAL_SESSION_REJECTED' });

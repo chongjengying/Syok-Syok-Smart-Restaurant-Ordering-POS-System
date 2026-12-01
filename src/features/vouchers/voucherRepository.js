@@ -1,5 +1,10 @@
 import { supabase } from '../../infrastructure/supabase/client';
 
+export async function listVoucherRoles() {
+  return supabase.from('roles').select('id,name,is_active,is_system_locked')
+    .eq('scope', 'COMPANY').eq('is_system_locked', false).order('name');
+}
+
 export async function listVouchers(search = '') {
   let query = supabase.from('vouchers').select('*').order('created_at', { ascending: false });
   const normalizedSearch = search.trim().replace(/[^\p{L}\p{N}\s_-]/gu, ' ').replace(/\s+/g, ' ').slice(0, 100);
@@ -22,5 +27,5 @@ export async function saveVoucher(voucher) {
   return { data: result.data, error: result.error };
 }
 
-export async function setVoucherStatus(id, status) { return supabase.from('vouchers').update({ status, updated_at: new Date().toISOString() }).eq('id', id); }
+export async function setVoucherStatus(id, status) { return supabase.from('vouchers').update({ status, updated_at: new Date().toISOString() }).eq('id', id).select('id,status').single(); }
 export async function deleteVoucher(id) { return supabase.rpc('delete_voucher_admin', { p_voucher_id: id }); }

@@ -1,10 +1,10 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import AccessibleDialog from './admin/AccessibleDialog';
 import { X, Plus, Minus, Check, MessageSquare } from 'lucide-react';
 import { translate, translations } from '../utils/i18n';
 import { soundFx } from '../utils/audio';
 import { CART_NOTE_MAX_LENGTH, CART_QUANTITY_MAX, normalizeCartNote } from '../services/cart.service';
-import { formatMoney } from '../services/money.service';
+import { usePosMoney } from '../hooks/usePosMoney';
 
 export default function CustomizationModal({
   dish,
@@ -15,16 +15,20 @@ export default function CustomizationModal({
   diningMode,
   lang
 }) {
+  const { money: formatMoney } = usePosMoney();
   const noteId = useId();
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [staleDraft, setStaleDraft] = useState(false);
   const t = translations[lang] || translations.en;
   const tr = (key, variables) => translate(lang, key, variables);
 
   const [selections, setSelections] = useState(() => {
     const initial = {};
     for (const group of dish.optionGroups || []) {
-      const existing = (existingCartItem?.selectedOptions || []).filter((option) => option.groupId === group.id);
-      const minimum = Math.max(group.minSelection || 0, group.isRequired ? 1 : 0);
-      initial[group.id] = existing.length ? existing : group.options.slice(0, minimum);
+      const selectedIds = new Set((existingCartItem?.selectedOptions || []).map((option) => option.id));
+      initial[group.id] = group.options.filter((option) => selectedIds.has(option.id) && option.isAvailable !== false);
     }
     return initial;
   });
@@ -51,14 +55,20 @@ export default function CustomizationModal({
   const hasValidSelections = (dish.optionGroups || []).every((group) => {
     const count = (selections[group.id] || []).length;
     const minimum = Math.max(group.minSelection || 0, group.isRequired ? 1 : 0);
-    return count >= minimum && count <= group.maxSelection;
+    return count >= minimum && count <= group.maxSelection
+      && (selections[group.id] || []).every((selected) => group.options.some((option) => option.id === selected.id && option.isAvailable !== false));
   });
+  const unavailablePreviousOption = (existingCartItem?.selectedOptions || []).some((selected) =>
+    !(dish.optionGroups || []).some((group) => group.options.some((option) => option.id === selected.id && option.isAvailable !== false)));
 
   const toggleOption = (group, option) => {
     soundFx.playTap();
     setSelections((current) => {
       const selected = current[group.id] || [];
-      if (group.selectionType === 'SINGLE') return { ...current, [group.id]: [option] };
+      if (group.selectionType === 'SINGLE') {
+        const minimum = Math.max(group.minSelection || 0, group.isRequired ? 1 : 0);
+        return { ...current, [group.id]: selected.some((item) => item.id === option.id) && minimum === 0 ? [] : [option] };
+      }
       const exists = selected.some((item) => item.id === option.id);
       if (exists && selected.length > (group.minSelection || 0)) {
         return { ...current, [group.id]: selected.filter((item) => item.id !== option.id) };
@@ -77,11 +87,17 @@ export default function CustomizationModal({
     }
   };
 
-  const handleSaveItem = () => {
+  const handleSaveItem = async () => {
+    if (!hasValidSelections || staleDraft || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError('');
     soundFx.playAddToCart();
     const singleOption = selectedOptions.find((option) => option.selectionType === 'SINGLE');
     const multipleOptions = selectedOptions.filter((option) => option.selectionType === 'MULTIPLE');
-    onSave({
+    try {
+      await onSave({
+      orderItemId: existingCartItem?.orderItemId ?? null,
       // Keep the resolved catalog image on the cart item. Cart and review
       // screens intentionally render from item.dish.image.
       dish: { ...dish, image: dish.image || dish.imageUrl || null },
@@ -92,7 +108,14 @@ export default function CustomizationModal({
       quantity,
       serviceMode,
       finalPrice: unitPrice
-    }, cartItemIndex);
+      }, cartItemIndex);
+    } catch (error) {
+      setSaveError(error?.message || tr('unexpectedRetry'));
+      if (error?.code === 'STALE_DRAFT_VERSION') setStaleDraft(true);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const getDishName = (d) => {
@@ -102,7 +125,7 @@ export default function CustomizationModal({
   };
 
   return (
-    <AccessibleDialog title={`${tr('customization')}: ${getDishName(dish)}`} onClose={onClose} dismissOnBackdrop={false} className="max-w-4xl" panelClassName="rounded-2xl bg-white p-0 shadow-2xl overflow-hidden">
+    <AccessibleDialog title={`${tr('customization')}: ${getDishName(dish)}`} onClose={() => { if (!savingRef.current) onClose(); }} dismissOnBackdrop={false} className="max-w-4xl" panelClassName="rounded-2xl bg-white p-0 shadow-2xl overflow-hidden">
       {/* Central Modal Container ($800 x 600pt reference) */}
       <div className="w-full h-[min(720px,calc(100dvh-2rem))] bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col modal-elevation-high border border-white/20">
         {/* Modal Header */}
@@ -117,6 +140,7 @@ export default function CustomizationModal({
           </div>
           <button
             aria-label="Close customization"
+            disabled={saving}
             onClick={() => {
               soundFx.playTap();
               onClose();
@@ -164,12 +188,13 @@ export default function CustomizationModal({
 
           {/* Right Column: Customization Options */}
           <div className="min-w-0 flex-1 p-4 md:p-6 md:overflow-y-auto space-y-6 bg-white">
+            {unavailablePreviousOption && <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">A previously selected option is unavailable. Review this item before saving.</p>}
             {diningMode === 'dine-in' && (
               <div>
                 <label className="text-xs font-extrabold text-gray-600 uppercase tracking-wider block mb-3">{tr('itemService')}</label>
                 <div className="grid grid-cols-2 gap-3">
                   {['DINE_IN', 'TAKEAWAY'].map((mode) => (
-                    <button key={mode} type="button" aria-pressed={serviceMode === mode} onClick={() => setServiceMode(mode)}
+                    <button key={mode} type="button" disabled={saving} aria-pressed={serviceMode === mode} onClick={() => setServiceMode(mode)}
                       className={`h-12 rounded-xl border-2 text-sm font-bold ${serviceMode === mode ? 'bg-[#121212] text-white border-[#D4AF37]' : 'bg-gray-100 border-transparent'}`}>
                       {mode === 'TAKEAWAY' ? tr('packTakeaway') : tr('serveDineIn')}
                     </button>
@@ -180,8 +205,8 @@ export default function CustomizationModal({
             {(dish.optionGroups || []).map((group) => (
               <div key={group.id}>
                 <label className="text-xs font-extrabold text-gray-600 uppercase tracking-wider block mb-3">
-                  {group.name} {group.isRequired ? `• ${tr('required')}` : ''}
-                  {group.selectionType === 'MULTIPLE' ? ` • ${tr('chooseRange', { min: group.minSelection, max: group.maxSelection })}` : ''}
+                  {group.name} {(group.isRequired || group.minSelection > 0) ? `• ${tr('required')}` : ''}
+                  {` • ${tr('chooseRange', { min: Math.max(group.minSelection || 0, group.isRequired ? 1 : 0), max: group.maxSelection })}`}
                 </label>
                 <div className={group.selectionType === 'SINGLE' ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'space-y-2'}>
                   {group.options.map((option) => {
@@ -191,6 +216,7 @@ export default function CustomizationModal({
                         key={option.id}
                         type="button"
                         aria-pressed={isSelected}
+                        disabled={saving || option.isAvailable === false}
                         onClick={() => toggleOption(group, option)}
                         className={`w-full min-h-[48px] gap-2 px-3 py-2 rounded-xl text-sm font-semibold flex items-center justify-between transition-all cursor-pointer border-2 ${
                           isSelected
@@ -234,6 +260,7 @@ export default function CustomizationModal({
                   <button
                     key={chip}
                     type="button"
+                    disabled={saving}
                     onClick={() => addPresetChip(chip)}
                     className="min-h-11 text-xs bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold px-3 py-1.5 rounded-full cursor-pointer transition-all border border-gray-200"
                   >
@@ -244,6 +271,7 @@ export default function CustomizationModal({
 
               <textarea
                 id={noteId}
+                disabled={saving}
                 value={specialRequest}
                 onChange={(e) => setSpecialRequest(e.target.value)}
                 placeholder={t.specialPlaceholder}
@@ -264,11 +292,11 @@ export default function CustomizationModal({
           <div className="flex items-center bg-white/10 rounded-2xl p-1.5 border border-white/15">
             <button
               aria-label="Decrease quantity"
-              disabled={quantity <= 1}
+              disabled={saving || quantity <= 1}
               onClick={() => {
                 if (quantity > 1) {
                   soundFx.playTap();
-                  setQuantity(quantity - 1);
+                  setQuantity((current) => Math.max(1, current - 1));
                 }
               }}
               className="w-12 h-12 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center font-bold text-lg text-white transition-all cursor-pointer"
@@ -281,22 +309,24 @@ export default function CustomizationModal({
             <button aria-label="Increase quantity"
               onClick={() => {
                 soundFx.playTap();
-                setQuantity(Math.min(CART_QUANTITY_MAX, quantity + 1));
+                setQuantity((current) => Math.min(CART_QUANTITY_MAX, current + 1));
               }}
-              disabled={quantity >= CART_QUANTITY_MAX}
+              disabled={saving || quantity >= CART_QUANTITY_MAX}
               className="w-12 h-12 rounded-xl bg-[#D4AF37] hover:bg-[#B8952B] text-black flex items-center justify-center font-bold text-lg transition-all cursor-pointer"
             >
               <Plus className="w-5 h-5" />
             </button>
           </div>
 
+          {saveError && <p role="alert" className="w-full text-sm text-red-200">{saveError}{staleDraft && <> {tr('staleDraftCloseReview')}</>}</p>}
+
           {/* Dynamic CTA Button (64pt height) */}
           <button
             onClick={handleSaveItem}
-            disabled={!hasValidSelections}
+            disabled={saving || staleDraft || !hasValidSelections}
             className="min-h-14 flex-1 sm:flex-none px-4 rounded-xl bg-[#D4AF37] disabled:bg-gray-300 disabled:cursor-not-allowed text-[#121212] font-bold text-base flex items-center justify-between gap-3 cursor-pointer"
           >
-            <span>{existingCartItem ? t.editItemBtn : t.addToCartBtn}</span>
+            <span>{saving ? tr('saving') : existingCartItem ? t.editItemBtn : t.addToCartBtn}</span>
             <span className="px-2 py-1 rounded-lg text-[#121212] font-extrabold text-lg whitespace-nowrap">
               {formatMoney(totalPrice)}
             </span>

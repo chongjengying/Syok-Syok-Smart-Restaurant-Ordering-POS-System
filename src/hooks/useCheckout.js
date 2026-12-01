@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelOrder, createOrder, createOrderDraft, getOrder, saveOrderDraftItems, saveTakeawayPackaging, submitOrder } from '../services/order.service';
 import { processPayment } from '../services/payment.service';
 import { applyVoucherToOrder, removeVoucherFromOrder } from '../services/discount.service';
+import { getProductById } from '../services/catalog.service';
+import { invalidateProductCache } from '../services/product-cache.service';
 
 const pendingOrderKey = 'pos.pendingOrderId';
 const activeOrderKey = 'pos.activeOrderId';
@@ -23,6 +25,8 @@ function activeOrderView(order, tableLabel = '') {
     discount: Number(order.discount || 0),
     tax: Number(order.tax || 0),
     serviceCharge: Number(order.service_charge || order.serviceCharge || 0),
+    rounding: Number(order.rounding || 0),
+    currencyCode: order.currency_code || order.currencyCode || null,
     adjustmentMetadata: order.adjustment_metadata || order.adjustmentMetadata || {},
   };
 }
@@ -44,12 +48,12 @@ function draftCartView(order) {
   return (order.items || []).filter((item) => item.itemStatus === 'DRAFT').map((item) => ({
     orderItemId: item.id,
     dish: {
-      id: item.productId, name: item.name, price: item.unitPrice,
+      id: item.productId, name: item.name, price: item.baseUnitPrice,
       description: '', optionGroups: [], isActive: true, isAvailable: true,
     },
     selectedOptions: item.options.map((option) => ({
       id: option.id, name: option.name, priceAdjustment: option.priceAdjustment,
-      groupId: option.groupName, groupName: option.groupName, selectionType: 'MULTIPLE',
+      groupId: option.groupId || option.groupName, groupName: option.groupName, selectionType: 'MULTIPLE',
     })),
     portion: null,
     selectedAddOns: item.options.map((option) => ({ ...option, groupId: option.groupName, selectionType: 'MULTIPLE', price: option.priceAdjustment })),
@@ -60,7 +64,33 @@ function draftCartView(order) {
   }));
 }
 
-export function useCheckout({ enabled, cart, diningMode, tableId, tableLabel }) {
+async function refreshChangedCartPrices(cart) {
+  const refreshed = [];
+  for (const item of cart) {
+    const current = await getProductById(item.dish.id);
+    if (current.error || !current.data) return { data: null, error: current.error || new Error('The product is no longer available.') };
+    const selectedOptions = [];
+    let modifierPriceChanged = false;
+    for (const selected of item.selectedOptions || []) {
+      const group = (current.data.optionGroups || []).find((entry) => entry.options.some((option) => option.id === selected.id));
+      const option = group?.options.find((entry) => entry.id === selected.id);
+      if (!option) return { data: null, error: new Error('A selected option is no longer available. Review the item before sending.') };
+      if (Math.round(Number(option.priceAdjustment) * 100) !== Math.round(Number(selected.priceAdjustment) * 100)) modifierPriceChanged = true;
+      selectedOptions.push({ ...option, groupId: group.id, groupName: group.name, selectionType: group.selectionType });
+    }
+    const finalPrice = current.data.price + selectedOptions.reduce((sum, option) => sum + option.priceAdjustment, 0);
+    const previousBasePrice = Number(item.finalPrice) - (item.selectedOptions || []).reduce((sum, option) => sum + Number(option.priceAdjustment), 0);
+    const changed = Math.round(Number(current.data.price) * 100) !== Math.round(previousBasePrice * 100) || modifierPriceChanged;
+    refreshed.push({ ...item, orderItemId: changed ? null : item.orderItemId,
+      dish: current.data, selectedOptions, finalPrice,
+      portion: selectedOptions.find((option) => option.selectionType === 'SINGLE') || null,
+      selectedAddOns: selectedOptions.filter((option) => option.selectionType === 'MULTIPLE').map((option) => ({ ...option, price: option.priceAdjustment })),
+    });
+  }
+  return { data: refreshed, error: null };
+}
+
+export function useCheckout({ enabled, cart, diningMode, tableId, tableLabel, canApplyVoucher = false }) {
   const [pendingOrder, setPendingOrder] = useState(null);
   const [activeOrder, setActiveOrder] = useState(null);
   const [draftCart, setDraftCart] = useState([]);
@@ -234,17 +264,22 @@ export function useCheckout({ enabled, cart, diningMode, tableId, tableLabel }) 
     if (queuedSave.error) return queuedSave;
     const saved = await saveOrderDraftItems(activeOrder.id, cart, draftVersion.current);
     if (saved.error) return saved;
+    draftVersion.current = Number(saved.data?.draft_version ?? draftVersion.current);
     const appliedVoucherCode = activeOrder.adjustmentMetadata?.voucher?.code;
-    if (appliedVoucherCode) {
+    if (appliedVoucherCode && canApplyVoucher) {
       const recalculated = await applyVoucherToOrder(activeOrder.id, appliedVoucherCode);
-      if (recalculated.error) {
-        // The backend owns eligibility. If the cart no longer qualifies, continue
-        // with the voucher removed and surface the authoritative order below.
-        await removeVoucherFromOrder(activeOrder.id);
-      }
+      // A failed check must not silently remove the agreed discount and submit
+      // a more expensive order. Staff can explicitly remove or change it.
+      if (recalculated.error) return recalculated;
     }
     const result = await submitOrder(activeOrder.id, requestKey.current);
     if (result.error) {
+      if (result.error.code === 'MENU_PRICE_CHANGED') {
+        invalidateProductCache();
+        const refreshed = await refreshChangedCartPrices(cart);
+        if (refreshed.error) return { ...result, error: refreshed.error };
+        return { ...result, restoredCart: refreshed.data };
+      }
       const reconciled = await getOrder(activeOrder.id);
       const stillHasDrafts = reconciled.data?.items?.some((item) => item.itemStatus === 'DRAFT');
       if (reconciled.error || stillHasDrafts || reconciled.data?.status === 'DRAFT') return result;
@@ -256,7 +291,7 @@ export function useCheckout({ enabled, cart, diningMode, tableId, tableLabel }) 
     if (persisted.error) return persisted;
     requestKey.current = null;
     return { data: applyPersistedOrder(persisted.data, tableLabel), error: null };
-  }, [activeOrder, applyPersistedOrder, cart, diningMode, tableId, tableLabel]);
+  }, [activeOrder, applyPersistedOrder, canApplyVoucher, cart, diningMode, tableId, tableLabel]);
 
   const prepareTakeawayPayment = useCallback(async (packaging = []) => {
     if (diningMode !== 'takeaway') return { data: null, error: new Error('Only takeaway orders use pay before submit.') };
@@ -272,12 +307,18 @@ export function useCheckout({ enabled, cart, diningMode, tableId, tableLabel }) 
     }
     const saved = await saveOrderDraftItems(orderId, cart, draftVersion.current);
     if (saved.error) return saved;
+    draftVersion.current = Number(saved.data?.draft_version ?? draftVersion.current);
+    const appliedVoucherCode = activeOrder?.adjustmentMetadata?.voucher?.code;
+    if (appliedVoucherCode && canApplyVoucher) {
+      const recalculated = await applyVoucherToOrder(orderId, appliedVoucherCode);
+      if (recalculated.error) return recalculated;
+    }
     const packagingResult = await saveTakeawayPackaging(orderId, packaging);
     if (packagingResult.error) return packagingResult;
     const persisted = await getOrder(orderId);
     if (persisted.error) return persisted;
     return { data: applyPersistedOrder(persisted.data), error: null };
-  }, [activeOrder?.id, activeOrder?.isLocalDraft, applyPersistedOrder, cart, diningMode]);
+  }, [activeOrder, applyPersistedOrder, canApplyVoucher, cart, diningMode]);
 
   const cancelPendingCheckout = useCallback(async () => ({ data: null, error: null }), []);
 
@@ -338,7 +379,8 @@ export function useCheckout({ enabled, cart, diningMode, tableId, tableLabel }) 
 
   const applyVoucher = useCallback(async (code) => {
     if (!activeOrder?.id) return { data: null, error: new Error('Create an order before applying a voucher.') };
-    await draftSaveQueue.current;
+    const queuedSave = await draftSaveQueue.current;
+    if (queuedSave.error) return queuedSave;
     const result = await applyVoucherToOrder(activeOrder.id, code);
     if (result.error) return result;
     const persisted = await getOrder(activeOrder.id);

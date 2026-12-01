@@ -1,6 +1,7 @@
 import { supabase, accountSupabase } from '../infrastructure/supabase/client';
 import { apiRequest } from '../infrastructure/supabase/functionsClient';
 import { getDeviceDisplayName, getDeviceIdentifier } from '../services/terminal-context.service';
+export const fetchCompanySetupProgress = () => accountSupabase.rpc('get_company_setup_progress');
 export const fetchCompanies = () => supabase.from('companies').select('*').order('created_at');
 export const fetchBranches = () => supabase.from('branches').select('*,companies(name,code,currency_code,timezone)').order('code');
 export const persistCompany = (payload) => supabase.rpc('save_company', { p_payload: payload });

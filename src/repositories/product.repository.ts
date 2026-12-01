@@ -70,6 +70,8 @@ export function subscribeToCatalogChanges(
     .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'branch_products' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'branch_product_options' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'product_option_groups' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'product_options' }, onChange)
     .subscribe((status) => onStatus?.(status));
 
   return () => { void supabase.removeChannel(channel); };

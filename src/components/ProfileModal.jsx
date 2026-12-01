@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { X, User, Phone, Shield, LogOut, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
-import { getProfile, updateProfile } from '../features/auth/authService';
+import { getProfile, updateProfile, isOperationalStaffSession } from '../features/auth/authService';
 import { soundFx } from '../utils/audio';
 import { translate } from '../utils/i18n';
+import AccessibleDialog from './admin/AccessibleDialog';
 
 export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' }) {
   const tr = (key) => translate(lang, key);
+  const operatorProfile = isOperationalStaffSession();
   const [profile, setProfile] = useState(null);
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -51,6 +53,7 @@ export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' })
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (operatorProfile) return;
     setErrorMsg('');
     setSuccessMsg('');
 
@@ -108,7 +111,7 @@ export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fadeIn">
+    <AccessibleDialog title={tr('profile')} onClose={onClose} className="max-w-[480px]" panelClassName="max-h-[90dvh] overflow-y-auto rounded-[28px] bg-[#121216] p-0 text-white">
       {/* Modal Dialog Box */}
       <div
         className="relative w-full max-w-[480px] rounded-[28px] border border-white/[0.08] p-8 overflow-hidden select-none"
@@ -128,6 +131,7 @@ export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' })
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label={tr('close')}
           className="absolute top-6 right-6 text-gray-500 hover:text-white transition-colors cursor-pointer p-1.5 rounded-full hover:bg-white/5"
         >
           <X className="w-5 h-5" />
@@ -199,7 +203,8 @@ export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' })
             )}
 
             {/* Profile Edit Form */}
-            <form onSubmit={handleSave} className="space-y-4">
+            {operatorProfile && <div className="space-y-4"><p className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-4 text-sm text-amber-100">{tr('staffProfileManaged')}</p><dl className="space-y-3 text-sm"><div><dt className="text-slate-400">{tr('fullName')}</dt><dd className="mt-1 font-bold">{profile?.name}</dd></div><div><dt className="text-slate-400">{tr('username')}</dt><dd className="mt-1 font-bold">{profile?.username || '—'}</dd></div></dl><button type="button" onClick={onClose} className="w-full rounded-xl bg-[#D4AF37] px-4 py-3 font-bold text-black">{tr('done')}</button></div>}
+            {!operatorProfile && <form onSubmit={handleSave} className="space-y-4">
               {/* Full Name */}
               <div className="relative group">
                 <div
@@ -303,7 +308,7 @@ export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' })
                   )}
                 </button>
               </div>
-            </form>
+            </form>}
           </>
         )}
       </div>
@@ -335,6 +340,6 @@ export default function ProfileModal({ isOpen, onClose, onLogout, lang = 'en' })
           75% { transform: translateX(-1px); }
         }
       `}</style>
-    </div>
+    </AccessibleDialog>
   );
 }

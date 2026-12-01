@@ -4,8 +4,10 @@ import { translate, translations, translateStatus } from '../utils/i18n';
 import { soundFx } from '../utils/audio';
 import { useOrder } from '../hooks/useOrder';
 import { deriveOrderKitchenProgress, groupOrderRounds } from '../services/order-rounds.service';
-import { formatMoney as formatConfiguredMoney } from '../services/money.service';
+import { usePosMoney } from '../hooks/usePosMoney';
 import { usePosDisplaySettings } from '../hooks/usePosDisplaySettings';
+import { printReceipt } from '../utils/printReceipt';
+import ThermalReceipt from './ThermalReceipt';
 
 export default function OrderStatusScreen({
   orderData,
@@ -23,14 +25,10 @@ export default function OrderStatusScreen({
   const tr = (key, variables) => translate(lang, key, variables);
   const [showThermalReceipt, setShowThermalReceipt] = useState(false);
   const { order, isLoading, error } = useOrder(orderData.id, Boolean(orderData.id));
-  const displaySettings = usePosDisplaySettings();
-  const restaurantInfo = displaySettings?.restaurantInfo || {};
+  const displaySettings = usePosDisplaySettings(true, true);
   const receiptConfig = displaySettings?.receiptConfig || {};
-  const formatMoney = (value) => formatConfiguredMoney(value, order?.currencyCode || displaySettings?.currencyCode || 'MYR', Number(displaySettings?.decimalPlaces ?? 2), String(displaySettings?.currencySymbol || ''));
+  const { money: formatMoney } = usePosMoney(order?.currencyCode);
   const receiptItems = useMemo(() => order?.items || [], [order?.items]);
-  const receiptPayment = useMemo(() => [...(order?.payments || [])].reverse().find((payment) => ['PAID','REFUNDED'].includes(payment.status)) || order?.payments?.at(-1), [order?.payments]);
-  const receiptStaffName = receiptPayment?.cashierName || order?.staffName || '';
-  const receiptPaymentMethod = receiptPayment?.paymentMethod || '';
   const receiptCopies = Math.min(9, Math.max(1, Number(receiptConfig.copies) || 1));
   const receiptPaperWidth = String(receiptConfig.paperSize) === '58mm' ? '58mm' : '80mm';
   const autoPrintPending = useRef(false);
@@ -42,10 +40,6 @@ export default function OrderStatusScreen({
     : kitchenProgress.preparing > 0
       ? 1
       : 0;
-  const subtotal = order?.subtotal ?? 0;
-  const tax = order?.tax ?? 0;
-  const serviceCharge = order?.serviceCharge ?? 0;
-  const discount = order?.discount ?? 0;
   const grandTotal = order?.total ?? 0;
   const effectiveDiningMode = order?.diningMode || diningMode;
   const resolvedTableLabel = order?.table?.tableNumber || selectedTable || '';
@@ -57,29 +51,9 @@ export default function OrderStatusScreen({
     && !hasUnsentItems,
   );
 
-  const receiptTimestamp = order?.createdAt
-    ? new Date(order.createdAt).toLocaleString()
-    : new Date().toLocaleString();
-
   const handlePrint = useCallback(() => {
     soundFx.playTap();
-    const source = document.getElementById('printable-receipt');
-    if (!source) return;
-    const printBatch = document.createElement('div');
-    printBatch.id = 'printable-receipt-batch';
-    printBatch.style.setProperty('--receipt-paper-width', receiptPaperWidth);
-    for (let index = 0; index < receiptCopies; index += 1) {
-      const copy = source.cloneNode(true);
-      copy.removeAttribute('id');
-      copy.classList.add('printable-receipt-copy');
-      printBatch.append(copy);
-    }
-    document.body.append(printBatch);
-    document.body.classList.add('printing-receipt-batch');
-    const cleanup = () => { printBatch.remove(); document.body.classList.remove('printing-receipt-batch'); };
-    window.addEventListener('afterprint', cleanup, { once: true });
-    window.print();
-    window.setTimeout(cleanup, 1000);
+    printReceipt(document.getElementById('printable-receipt'), { copies: receiptCopies, paperWidth: receiptPaperWidth });
   }, [receiptCopies, receiptPaperWidth]);
 
   useEffect(() => {
@@ -90,12 +64,12 @@ export default function OrderStatusScreen({
   }, [handlePrint, showThermalReceipt]);
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#121212] text-white p-8 overflow-y-auto relative">
+    <div className="relative flex h-full w-full flex-col overflow-y-auto bg-[#121212] p-3 text-white sm:p-8">
       {/* Background Glow */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-[#D4AF37]/10 blur-[120px] rounded-full pointer-events-none" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,#d4af371a,transparent_70%)]" />
 
       {/* Main Content Card Container */}
-      <div className="relative z-10 max-w-3xl mx-auto w-full my-auto bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center space-y-6">
+      <div className="relative z-10 mx-auto my-auto flex w-full max-w-3xl flex-col items-center space-y-4 rounded-3xl border border-white/10 bg-white/5 p-4 text-center shadow-2xl backdrop-blur-xl sm:space-y-6 sm:p-8">
         {/* Animated Green Checkmark Icon */}
         <div className="w-24 h-24 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-400 animate-bounce-subtle shadow-[0_0_40px_rgba(46,125,50,0.5)]">
           <CheckCircle2 className="w-14 h-14 stroke-[2.5]" />
@@ -120,7 +94,7 @@ export default function OrderStatusScreen({
           <span className="text-xs text-[#D4AF37] font-extrabold uppercase tracking-widest block">
             {t.orderNumberLabel}
           </span>
-          <span className="text-5xl font-black tracking-wider text-white mt-1 block">
+          <span className="mt-1 block text-2xl font-black tracking-wide text-white [overflow-wrap:anywhere] sm:text-5xl">
             {order?.orderNumber || orderData.orderId}
           </span>
         </div>
@@ -266,15 +240,16 @@ export default function OrderStatusScreen({
         )}
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-4 w-full pt-2">
+        <div className="grid w-full grid-cols-2 items-center gap-2 pt-2 sm:flex sm:gap-4">
           {/* Thermal Receipt Button */}
           <button
+            disabled={!order}
             onClick={() => {
               soundFx.playTap();
               autoPrintPending.current = receiptConfig.autoPrint === true;
               setShowThermalReceipt(true);
             }}
-            className="flex-1 h-[56px] rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm border border-white/20 flex items-center justify-center gap-2 cursor-pointer transition-all"
+            className="flex-1 h-[56px] rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm border border-white/20 flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-40"
           >
             <Receipt className="w-5 h-5 text-[#D4AF37]" />
             <span>{t.printReceipt}</span>
@@ -312,7 +287,7 @@ export default function OrderStatusScreen({
               soundFx.playTap();
               onResetOrder();
             }}
-            className="flex-1 h-[64px] rounded-2xl bg-[#D4AF37] hover:bg-[#B8952B] text-black font-bold text-base tracking-wider flex items-center justify-center gap-2 btn-gold-shadow active:scale-95 transition-all cursor-pointer"
+            className="btn-gold-shadow col-span-2 flex h-[64px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#D4AF37] text-base font-bold tracking-wider text-black transition-all hover:bg-[#B8952B] active:scale-95"
           >
             <RotateCcw className="w-5 h-5" />
             <span>{t.done}</span>
@@ -321,91 +296,25 @@ export default function OrderStatusScreen({
       </div>
 
       {/* Printable Thermal Paper Receipt Preview Modal */}
-      {showThermalReceipt && (
+      {showThermalReceipt && order && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-          <div style={{width:receiptPaperWidth==='58mm'?'280px':'360px'}} className="bg-white text-black max-h-[92vh] overflow-y-auto rounded-2xl p-6 shadow-2xl relative border border-gray-300 font-mono text-xs">
+          <div style={{width:receiptPaperWidth==='58mm'?'280px':'360px'}} className="relative max-h-full max-w-full overflow-y-auto rounded-2xl border border-gray-300 bg-white p-4 font-mono text-xs text-black shadow-2xl sm:p-6">
             {/* Close Modal Button */}
             <button
+              aria-label={tr('close')}
               onClick={() => setShowThermalReceipt(false)}
-              className="absolute top-3 right-3 p-1 rounded-full bg-gray-100 text-gray-700 hover:bg-gray-200"
+              className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-full bg-gray-100 text-gray-700 hover:bg-gray-200"
             >
               <X className="w-4 h-4" />
             </button>
 
-            {/* Receipt Printable Container */}
-            <div id="printable-receipt" className="space-y-3">
-              <div className="text-center pb-3 border-b border-dashed border-gray-400">
-                {receiptConfig.showLogo && displaySettings?.logoUrl && <img src={displaySettings.logoUrl} alt="Restaurant logo" className="mx-auto mb-2 h-12 max-w-32 object-contain" onError={e=>{e.currentTarget.style.display='none';}}/>}
-                {receiptConfig.showCompanyName!==false&&receiptConfig.showRestaurantName!==false&&<h2 className="font-extrabold text-base">{restaurantInfo.name || restaurantInfo.restaurantName || 'Restaurant'}</h2>}
-                {receiptConfig.showRegistrationNumber!==false && (restaurantInfo.registrationNumber || restaurantInfo.registration_no) && <p className="text-[10px] text-gray-600">Reg: {restaurantInfo.registrationNumber || restaurantInfo.registration_no}</p>}
-                {receiptConfig.headerGreeting || receiptConfig.receiptHeader ? <p className="whitespace-pre-wrap text-[10px] text-gray-600">{receiptConfig.headerGreeting || receiptConfig.receiptHeader}</p> : null}
-                {receiptConfig.showAddress!==false && <p className="text-[10px] text-gray-600">{[restaurantInfo.addressLine1,restaurantInfo.addressLine2,restaurantInfo.city,restaurantInfo.state,restaurantInfo.postcode,restaurantInfo.country].filter(Boolean).join(', ')}</p>}
-                {receiptConfig.showPhoneNumber!==false && receiptConfig.showPhone!==false && (restaurantInfo.phone || restaurantInfo.phoneNumber) && <p className="text-[10px] text-gray-600">Tel: {restaurantInfo.phone || restaurantInfo.phoneNumber}</p>}
-                {receiptConfig.showTaxDetails!==false && receiptConfig.showTaxNumber!==false && restaurantInfo.taxRegistrationNumber && <p className="text-[10px] text-gray-600">Tax No: {restaurantInfo.taxRegistrationNumber}</p>}
-                <p className="text-[10px] text-gray-600">{receiptTimestamp}</p>
-              </div>
-              {(receiptConfig.showStaffName!==false||receiptConfig.showPaymentMethod!==false)&&<div className="space-y-1 text-[10px] text-gray-600">{receiptConfig.showStaffName!==false&&receiptStaffName&&<div className="flex justify-between"><span>Staff</span><strong>{receiptStaffName}</strong></div>}{receiptConfig.showPaymentMethod!==false&&receiptPaymentMethod&&<div className="flex justify-between"><span>Payment</span><strong>{receiptPaymentMethod}</strong></div>}</div>}
-
-              <div className="flex justify-between font-bold text-sm">
-                <span>{receiptConfig.showOrderNumber!==false?`ORDER: ${order?.orderNumber || orderData.orderId}`:''}</span>
-                <span>{receiptConfig.showTableNumber!==false?`TABLE: ${resolvedTableLabel || '-'}`:''}</span>
-              </div>
-
-              {/* Items List */}
-              <div className="space-y-1.5 py-2 border-y border-dashed border-gray-400">
-                {receiptItems.map((item) => (
-                  <div key={item.id}>
-                    <div className="flex justify-between font-bold">
-                      <span>{item.quantity}x {item.name}</span>
-                      <span>{formatMoney(item.subtotal)}</span>
-                    </div>
-                    {item.options.map((option) => (
-                      <div key={option.id} className="text-[10px] text-gray-600 ml-3">
-                        • {option.groupName}: {option.name}{option.priceAdjustment > 0 ? ` (+${formatMoney(option.priceAdjustment)})` : ''}
-                      </div>
-                    ))}
-                    {receiptConfig.showItemNotes!==false && item.specialRequest && (
-                      <div className="text-[10px] text-gray-600 ml-3 font-italic">* {item.specialRequest}</div>
-                    )}
-                  </div>
-                ))}
-                {!receiptItems.length && !isLoading && (
-                  <div className="text-[10px] text-gray-500">{tr('noPersistedItems')}</div>
-                )}
-              </div>
-
-              {/* Total Calculations */}
-              <div className="space-y-1 text-right font-medium text-[11px]">
-                <div className="flex justify-between">
-                  <span>{tr('subtotal')}:</span>
-                  <span>{formatMoney(subtotal)}</span>
-                </div>
-                {receiptConfig.showTaxDetails!==false && receiptConfig.showTax!==false && <div className="flex justify-between">
-                  <span>{order?.taxName || 'Tax'} ({order?.taxRate || 0}%):</span>
-                  <span>{formatMoney(tax)}</span>
-                </div>}
-                {receiptConfig.showServiceCharge!==false && <div className="flex justify-between">
-                  <span>{order?.serviceChargeName || tr('serviceCharge')} ({order?.serviceChargeRate || 0}%):</span>
-                  <span>{formatMoney(serviceCharge)}</span>
-                </div>}
-                {receiptConfig.showDiscount!==false && discount > 0 && (
-                  <div className="flex justify-between">
-                    <span>{tr('discount')}:</span>
-                    <span>-{formatMoney(discount)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between font-extrabold text-sm pt-1 border-t border-gray-400 text-black">
-                  <span>{tr('grandTotal')}:</span>
-                  <span>{formatMoney(grandTotal)}</span>
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div className="pt-4 text-center border-t border-dashed border-gray-400 space-y-1">
-                <p className="text-[10px] text-gray-600 pt-1">{receiptConfig.footerNote || receiptConfig.thankYouMessage || tr('thankYou')}</p>
-                {(receiptConfig.footerNote ? null : receiptConfig.receiptFooter) && <p className="whitespace-pre-wrap text-[10px] text-gray-600">{receiptConfig.receiptFooter}</p>}
-                <p className="text-[10px] text-gray-600">{tr('paymentStatus', { status: translateStatus(lang, order?.paymentStatus || orderData.paymentStatus || 'UNPAID') })}</p>
-              </div>
+            <div className="pt-8">
+              <ThermalReceipt
+                id="printable-receipt"
+                order={{ ...order, table: resolvedTableLabel ? { tableNumber: resolvedTableLabel } : order.table }}
+                settings={displaySettings}
+                lang={lang}
+              />
             </div>
 
             {/* Print Action Button */}

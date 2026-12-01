@@ -16,9 +16,15 @@ Deno.serve(async request=>{
  const eventId=typeof body.eventId==='string'?body.eventId.trim():'';const eventType=typeof body.eventType==='string'?body.eventType.trim():'';const reference=typeof body.transactionReference==='string'?body.transactionReference.trim():'';const status=typeof body.status==='string'?body.status.toUpperCase():'';const amount=Number(body.amount);const currency=typeof body.currency==='string'?body.currency.toUpperCase():'MYR';
  if(!eventId||!eventType||!reference||!['CONFIRMED','FAILED','REFUNDED'].includes(status)||!Number.isFinite(amount)||amount<=0||!/^[A-Z]{3}$/.test(currency))return jsonResponse(400,{error:'Webhook event fields are invalid.'});
  const digest=hex(await crypto.subtle.digest('SHA-256',encoder.encode(raw)));const admin=createClient(url,serviceKey,{auth:{persistSession:false,autoRefreshToken:false}});
- const{data:payment}=await admin.from('payments').select('id,order_id,amount,status,currency_code').eq('transaction_reference',reference).maybeSingle();
- const matched=Boolean(payment)&&Number(payment.amount)===amount&&String(payment.currency_code||'MYR')===currency;const processingStatus=matched?'APPLIED':'PENDING';
- const{error}=await admin.from('payment_gateway_events').upsert({provider,event_id:eventId,event_type:eventType,transaction_reference:reference,order_id:payment?.order_id||null,amount,currency_code:currency,verification_status:'VERIFIED',processing_status:processingStatus,payload_digest:digest,error:matched?null:'No exact local payment match; manual reconciliation required.',processed_at:matched?new Date().toISOString():null},{onConflict:'provider,event_id',ignoreDuplicates:true});
+ const{data:payment,error:lookupError}=await admin.from('payments').select('id,order_id,amount,status,currency_code').eq('transaction_reference',reference).maybeSingle();
+ if(lookupError)return jsonResponse(500,{error:'Webhook payment lookup failed.'});
+ const matched=Boolean(payment)&&Number(payment.amount)===amount&&String(payment.currency_code||'MYR')===currency;
+ // Recording a callback does not apply a payment or refund. Keep it pending
+ // until a trusted reconciliation process actually performs the transition.
+ const{error}=await admin.from('payment_gateway_events').upsert({provider,event_id:eventId,event_type:eventType,transaction_reference:reference,order_id:matched?payment?.order_id||null:null,amount,currency_code:currency,verification_status:'VERIFIED',processing_status:'PENDING',payload_digest:digest,error:`Verified ${status} callback requires reconciliation.`,processed_at:null},{onConflict:'provider,event_id',ignoreDuplicates:true});
  if(error){console.error('Unable to persist verified payment webhook',error);return jsonResponse(500,{error:'Webhook could not be recorded.'});}
- return jsonResponse(202,{data:{accepted:true,matched}});
+ const{data:recorded,error:readError}=await admin.from('payment_gateway_events').select('payload_digest,order_id').eq('provider',provider).eq('event_id',eventId).maybeSingle();
+ if(readError||!recorded)return jsonResponse(500,{error:'Webhook could not be verified after recording.'});
+ if(recorded.payload_digest!==digest)return jsonResponse(409,{error:'Webhook event ID was reused with different content.'});
+ return jsonResponse(202,{data:{accepted:true,matched:Boolean(recorded.order_id)}});
 });

@@ -8,7 +8,7 @@ import { ProductLoadError } from './products/ProductLoadError';
 import { translate, translations } from '../utils/i18n';
 import { soundFx } from '../utils/audio';
 import { calculateCartPreviewTotals, getCartItemCount, getCartItemPreviewTotal } from '../services/cart.service';
-import { formatMoney } from '../services/money.service';
+import { usePosMoney } from '../hooks/usePosMoney';
 import ProductImage from './products/ProductImage';
 
 export default function MenuHomeScreen({
@@ -18,7 +18,6 @@ export default function MenuHomeScreen({
   setSearchQuery,
   cart,
   activeOrder = null,
-  operationalContext = null,
   orderHistory = [],
   operationError = '',
   onOpenCustomization,
@@ -26,10 +25,10 @@ export default function MenuHomeScreen({
   diningMode,
   selectedTable,
   lang,
-  setLang,
   onChangeTable,
   onDashboard,
 }) {
+  const { money: formatMoney } = usePosMoney();
   const t = translations[lang] || translations.en;
   const tr = (key, variables) => translate(lang, key, variables);
   const {
@@ -74,7 +73,7 @@ export default function MenuHomeScreen({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#F8F9FA] text-[#121212] overflow-hidden">
+    <div className="pos-menu-screen w-full h-full flex flex-col bg-[#F8F9FA] text-[#121212] overflow-hidden">
       {/* 1. TOP BAR Header */}
       <div className="pos-menu-toolbar min-h-16 bg-[#121212] text-white p-3 flex flex-wrap gap-3 items-center justify-between shadow-md shrink-0 z-30">
         {/* Left: Logo & Search Box */}
@@ -94,8 +93,7 @@ export default function MenuHomeScreen({
             <div className="hidden sm:block leading-tight">
               <div className="font-extrabold text-sm tracking-wide text-white">Restaurant POS</div>
               <div className="max-w-72 truncate text-[10px] font-semibold uppercase tracking-wider text-[#D4AF37]">
-                {[operationalContext?.branchCode, operationalContext?.terminalCode, operationalContext?.staffName, activeOrder?.orderNumber]
-                  .filter(Boolean).join(' · ') || tr('menu')}
+                {activeOrder?.orderNumber || tr('menu')}
               </div>
             </div>
           </button>
@@ -129,31 +127,9 @@ export default function MenuHomeScreen({
             <span className="text-[10px] bg-[#D4AF37] text-black px-1.5 py-0.5 rounded font-bold ml-1">{tr('changeTable')}</span>
           </button>
 
-          {/* Language Switcher Dropdown / Buttons */}
-          <div className="flex items-center bg-white/10 p-1 rounded-xl border border-white/15">
-            {['en', 'zh', 'ms'].map((code) => (
-              <button
-                key={code}
-                onClick={() => {
-                  soundFx.playTap();
-                  setLang(code);
-                }}
-                className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  lang === code
-                    ? 'bg-[#D4AF37] text-black shadow'
-                    : 'text-gray-300 hover:text-white'
-                }`}
-              >
-                {code.toUpperCase()}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
-      <button type="button" disabled={cart.length === 0} onClick={onCheckout} className="pos-mobile-order-action min-h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 text-sm font-bold disabled:text-slate-500">
-        <span>{t.myOrder} · {totalItemCount} {t.items}</span><span>{t.checkout} <ChevronRight className="inline h-4 w-4" /></span>
-      </button>
       {operationError && (
         <div className="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
           {operationError}
@@ -185,6 +161,7 @@ export default function MenuHomeScreen({
               <div className="px-4 py-3 text-xs font-medium text-gray-400">{tr('loadingCategories')}</div>
             )}
             <button
+              aria-pressed={!selectedCategory}
               onClick={() => {
                 soundFx.playTap();
                 setSelectedCategory(null);
@@ -208,6 +185,7 @@ export default function MenuHomeScreen({
               return (
                 <button
                   key={cat.id}
+                  aria-pressed={isActive}
                   onClick={() => {
                     soundFx.playTap();
                     setSelectedCategory(cat.id);
@@ -233,7 +211,7 @@ export default function MenuHomeScreen({
         </div>
 
         {/* 3. MAIN CONTENT AREA (Scrollable Grid / Cards) */}
-        <div className="pos-product-area flex-1 p-6 overflow-y-auto bg-[#F8F9FA]">
+        <div className="pos-product-area min-w-0 flex-1 p-6 overflow-y-auto bg-[#F8F9FA]">
           {/* Section Header */}
           <div className="flex items-center justify-between mb-6">
             <div>
@@ -258,7 +236,7 @@ export default function MenuHomeScreen({
             </div>
           )}
           <div
-            className="pos-product-grid grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pb-8"
+            className="pos-product-grid grid gap-4 pb-8"
             aria-busy={isLoadingProducts}
           >
             {isLoadingProducts && <ProductGridSkeleton />}
@@ -464,6 +442,18 @@ export default function MenuHomeScreen({
           </div>
         </div>
       </div>
+      <button
+        type="button"
+        disabled={cart.length === 0}
+        onClick={() => {
+          soundFx.playTap();
+          onCheckout();
+        }}
+        className="pos-mobile-order-action min-h-12 shrink-0 items-center justify-between gap-2 px-4 text-sm font-bold"
+      >
+        <span>{t.myOrder} · {totalItemCount} {t.items}</span>
+        <span>{t.checkout} <ChevronRight className="inline h-4 w-4" /></span>
+      </button>
     </div>
   );
 }

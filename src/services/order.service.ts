@@ -116,6 +116,7 @@ function mapOrderItem(item: OrderItemRecord, batchIdentities = new Map<string, B
     itemStatus: item.item_status || 'SUBMITTED',
     options: (item.order_item_options || []).map((option) => ({
       id: option.product_option_id || option.id,
+      groupId: option.product_option_group_id || null,
       name: option.option_name,
       groupName: option.option_group_name,
       priceAdjustment: Number(option.price_adjustment || 0),
@@ -168,6 +169,10 @@ export function createEqualOrderSplit(orderId: string, billCount: number) {
 }
 
 export function mapOrder(order: OrderRecord): Order {
+  const metadata = order.adjustment_metadata || {};
+  const voucher = typeof metadata.voucher === 'string'
+    ? { code: metadata.voucher }
+    : metadata.voucher || null;
   const batchIdentities = new Map(
     (order.order_item_batches || []).map((batch) => [batch.id, {
       batchNo: batch.batch_no,
@@ -191,9 +196,10 @@ export function mapOrder(order: OrderRecord): Order {
     taxMode: order.tax_mode || 'EXCLUSIVE',
     serviceChargeName: order.service_charge_name || 'Service Charge',
     serviceChargeRate: Number(order.service_charge_rate || 0),
-    currencyCode: order.currency_code || 'MYR',
+    currencyCode: order.currency_code || null,
     rounding: Number(order.rounding || 0),
     discount: Number(order.discount || 0),
+    adjustmentMetadata: { ...metadata, voucher },
     total: Number(order.total || 0),
     takeawayPackaging: order.takeaway_packaging || [],
     staffName: order.staff?.name || '',

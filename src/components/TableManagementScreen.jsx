@@ -1,3 +1,4 @@
+import { usePosMoney } from '../hooks/usePosMoney';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, MoveRight, Pencil, Plus, RefreshCw, Sparkles, UtensilsCrossed, Wrench, X } from 'lucide-react';
 import { useTableManagement } from '../hooks/useTableManagement';
@@ -8,6 +9,7 @@ const statusStyles = {
   AVAILABLE: 'bg-emerald-100 text-emerald-800',
   RESERVED: 'bg-blue-100 text-blue-800',
   OCCUPIED: 'bg-amber-100 text-amber-800',
+  DIRTY: 'bg-orange-100 text-orange-800',
   CLEANING: 'bg-purple-100 text-purple-800',
   DISABLED: 'bg-red-100 text-red-800',
 };
@@ -15,6 +17,7 @@ const statusStyles = {
 export default function TableManagementScreen({ role, onBack, lang = 'en', embedded = false, initialStatus = '', branchId = '', canManage = ['ADMIN', 'MANAGER'].includes(role) }) {
   const tr = (key, variables) => translate(lang, key, variables);
   const includeInactive = ['ADMIN', 'MANAGER'].includes(role);
+  const { money } = usePosMoney();
   const [selectedBranchId, setSelectedBranchId] = useState(branchId);
   const [branches, setBranches] = useState([]);
   const [branchesLoading, setBranchesLoading] = useState(embedded);
@@ -122,7 +125,7 @@ export default function TableManagementScreen({ role, onBack, lang = 'en', embed
                   </div>
                   <div className="min-h-24 py-4 text-sm">
                     {order ? (
-                      <div className="space-y-1"><p className="font-black">{order.orderNumber}</p><p className="text-gray-500">{translateStatus(lang, order.status)} · {translateStatus(lang, order.paymentStatus)}</p><p className="text-lg font-black">RM {order.total.toFixed(2)}</p><p className="text-xs text-gray-400">{tr('opened', { date: new Date(order.createdAt).toLocaleString() })}</p></div>
+                      <div className="space-y-1"><p className="font-black">{order.orderNumber}</p><p className="text-gray-500">{translateStatus(lang, order.status)} · {translateStatus(lang, order.paymentStatus)}</p><p className="text-lg font-black">{money(order.total)}</p><p className="text-xs text-gray-400">{tr('opened', { date: new Date(order.createdAt).toLocaleString() })}</p></div>
                     ) : table.status === 'OCCUPIED' ? (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800">
                         <p className="font-black">{translateStatus(lang, 'OCCUPIED')}</p>
@@ -144,7 +147,7 @@ export default function TableManagementScreen({ role, onBack, lang = 'en', embed
                     {table.status === 'CLEANING' && !canCompleteCleaning && (
                       <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">Kitchen items must be served before cleaning can be completed.</p>
                     )}
-                    {table.status === 'OCCUPIED' && !order && (
+                    {canManage && (table.status === 'DIRTY' || (table.status === 'OCCUPIED' && !order)) && (
                       <button disabled={busy} onClick={() => runStartCleaning(table.id)} className="rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-800 disabled:opacity-50 flex items-center gap-1"><Sparkles className="w-3.5 h-3.5" /> {tr('startCleaning')}</button>
                     )}
                     {canMoveOrder && (

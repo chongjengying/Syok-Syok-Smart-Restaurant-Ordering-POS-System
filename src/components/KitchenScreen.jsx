@@ -20,7 +20,7 @@ function formatElapsed(startedAt, now) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-export default function KitchenScreen({ role, onBack, lang = 'en' }) {
+export default function KitchenScreen({ role, canManageKitchen = false, onBack, lang = 'en' }) {
   const tr = (key, variables) => translate(lang, key, variables);
   const { orders, isLoading, error, refresh, page, setPage, pageSize, total } = useKitchenOrders(true);
   const [updatingId, setUpdatingId] = useState(null);
@@ -38,7 +38,7 @@ export default function KitchenScreen({ role, onBack, lang = 'en' }) {
   }, []);
 
   const advanceTicket = async (ticket, action) => {
-    if (!action || !allowedTargets.has(action.target)) return;
+    if (!canManageKitchen || !action || !allowedTargets.has(action.target)) return;
     setUpdatingId(ticket.id);
     setActionError('');
     const result = await updateKitchenBatch(
@@ -84,7 +84,7 @@ export default function KitchenScreen({ role, onBack, lang = 'en' }) {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {sortedOrders.map((ticket) => {
               const action = getKitchenAction(ticket);
-              const canAdvance = action && allowedTargets.has(action.target);
+              const canAdvance = canManageKitchen && action && allowedTargets.has(action.target);
               return (
                 <article key={ticket.id} className={`rounded-2xl border-2 bg-white p-5 shadow-sm ${
                   ticket.status === 'PREPARING' ? 'border-orange-300' : ticket.status === 'READY' ? 'border-emerald-300' : ticket.isAddOn ? 'border-[#D4AF37]' : 'border-gray-200'

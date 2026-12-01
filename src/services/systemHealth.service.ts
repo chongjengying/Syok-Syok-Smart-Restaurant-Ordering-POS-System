@@ -5,8 +5,8 @@ import type { RealtimeHealth, SystemHealth } from '../types/systemHealth';
 import { calculateOverallHealth } from '../utils/healthStatus';
 import { normalizeEnvironment, environmentsMatch } from '../config/environment.js';
 
-export async function getSystemHealth(signal?:AbortSignal){
-  const result=await fetchSystemHealth(signal);
+export async function getSystemHealth(signal?:AbortSignal, force=false){
+  const result=await fetchSystemHealth(signal,force);
   if(!result.data)return result;
   const server=result.data;
   const frontendEnvironment=normalizeEnvironment(env.appEnv);

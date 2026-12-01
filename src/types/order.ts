@@ -13,6 +13,7 @@ export interface OrderItemOptionRecord {
   quantity?: number;
   total_price?: number | string;
   product_option_id?: string | null;
+  product_option_group_id?: string | null;
 }
 
 export interface OrderItemRecord {
@@ -82,6 +83,10 @@ export interface OrderRecord {
   currency_code?: string;
   rounding?: number | string;
   discount: number | string;
+  adjustment_metadata?: {
+    voucher?: string | { code: string; discount?: number } | null;
+    [key: string]: unknown;
+  };
   total: number | string;
   takeaway_packaging?: string[];
   staff?: { name?: string | null } | null;
@@ -170,9 +175,13 @@ export interface Order {
   taxMode: 'INCLUSIVE' | 'EXCLUSIVE';
   serviceChargeName: string;
   serviceChargeRate: number;
-  currencyCode: string;
+  currencyCode: string | null;
   rounding: number;
   discount: number;
+  adjustmentMetadata: {
+    voucher: { code: string; discount?: number } | null;
+    [key: string]: unknown;
+  };
   total: number;
   takeawayPackaging: string[];
   staffName: string;

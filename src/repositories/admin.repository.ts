@@ -47,6 +47,10 @@ export function fetchAdminUsers(search = '', page = 1) {
   return apiRequest('admin-users', { query: { search, page: String(page), pageSize: '25' } }) as Promise<ApiResult<Record<string, unknown>>>;
 }
 export const fetchAdminStaffDetail = (staffId: string) => supabase.rpc('get_admin_staff_detail', { p_staff_id: staffId });
+export const fetchAdminStaffPermissions = (staffId: string) => supabase.rpc('get_admin_staff_permissions', { p_staff_id: staffId });
+export const updateAdminStaffPermissions = (staffId: string, codes: string[]) => supabase.rpc('set_admin_staff_permissions', {
+  p_staff_id: staffId, p_permission_codes: codes,
+});
 export function inviteAdminUser(input: Record<string, unknown>) {
   return apiRequest('admin-users', { method: 'POST', body: input }) as Promise<ApiResult<Record<string, unknown>>>;
 }

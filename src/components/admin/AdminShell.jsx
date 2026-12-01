@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import AccessibleDialog from "./AccessibleDialog";
 import AdminDashboard from "./AdminDashboard";
+import SetupNextSteps from "./SetupNextSteps";
 import ProductManagementScreen from "../ProductManagementScreen";
 import CategoryManagement from "./CategoryManagement";
 import UserManagement from "./UserManagement";
@@ -236,6 +237,8 @@ export default function AdminShell({
   const activeParams = new URLSearchParams(activeRoute.query);
   const content = {
     dashboard: (
+      <>
+      {profile?.isCompanyOwner && <SetupNextSteps canOpen={canOpen} onNavigate={navigate} />}
       <AdminDashboard
         state={dashboardState}
         onNavigate={navigate}
@@ -244,6 +247,7 @@ export default function AdminShell({
         canViewSystemHealth={allowed.has("system.health.view")}
         canOpen={canOpen}
       />
+      </>
     ),
     products: (
       <ProductManagementScreen
@@ -427,7 +431,7 @@ export default function AdminShell({
           <span className="admin-avatar">{initials}</span>
           <span>
             <strong>{displayName}</strong>
-            <small>{role === "ADMIN" ? "Administrator" : role}</small>
+            <small>{profile?.isCompanyOwner ? "Company owner" : role === "ADMIN" ? "Administrator" : role}</small>
           </span>
         </button>
         <button
@@ -499,8 +503,7 @@ export default function AdminShell({
             <strong>{activeModule?.label || "Administration"}</strong>
             {activeModule?.sections.length > 1 && <span> / {activeLabel}</span>}
           </div>
-          <div className="admin-topbar-actions">
-            {section === "dashboard" &&
+          {section === "dashboard" &&
             dashboardState.data?.filterOptions?.branches?.length ? (
               <label className="admin-header-branch">
                 <Building2 size={14} aria-hidden="true" />
@@ -525,6 +528,7 @@ export default function AdminShell({
                 {businessLabel}
               </span>
             )}
+          <div className="admin-topbar-actions">
             {allowed.has("system.health.view") && (
               <OperationalIndicator
                 health={healthState.data}

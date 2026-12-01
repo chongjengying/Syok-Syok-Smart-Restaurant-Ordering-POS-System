@@ -6,7 +6,7 @@ import { getValidatedSession, onAuthStateChange, signOut } from '../features/aut
 const INACTIVITY_LIMIT_MS = 3 * 60 * 1000;
 const isTransientValidationError = (error) => error?.code === 'CONNECTION_FAILED' || Number(error?.status || 0) >= 500;
 
-export function useAuthSession() {
+export function useAuthSession({ suspendValidation = false } = {}) {
   const signOutReason = useRef('');
   const suppressSignOutNotice = useRef(false);
   const validationSequence = useRef(0);
@@ -16,6 +16,26 @@ export function useAuthSession() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [isLocked, setIsLocked] = useState(false);
+  const [lockPending, setLockPending] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const lockRequest = useRef(null);
+  const lockTerminal = useCallback(async () => {
+    if (!isOperatorMode() || lockRequest.current) return;
+    setIsLocked(true);
+    setLockPending(true);
+    setLockError('');
+    const request = lockOperatorSession();
+    lockRequest.current = request;
+    try {
+      const result = await request;
+      if (result.error) setLockError('Unable to confirm the terminal lock. Check the connection and retry.');
+    } catch {
+      setLockError('Unable to confirm the terminal lock. Check the connection and retry.');
+    } finally {
+      lockRequest.current = null;
+      setLockPending(false);
+    }
+  }, []);
   const [idleTimeout, setIdleTimeout] = useState(INACTIVITY_LIMIT_MS);
   useEffect(() => {
     let active = true;
@@ -100,7 +120,7 @@ export function useAuthSession() {
   useEffect(() => {
     if (!session) return undefined;
     let timer;
-    const lock = () => { if (isOperatorMode()) { setIsLocked(true); void lockOperatorSession(); } };
+    const lock = () => { void lockTerminal(); };
     const reset = () => {
       if (isLocked) return;
       window.clearTimeout(timer);
@@ -113,10 +133,10 @@ export function useAuthSession() {
       window.clearTimeout(timer);
       events.forEach((event) => window.removeEventListener(event, reset));
     };
-  }, [session, isLocked, idleTimeout]);
+  }, [session, isLocked, idleTimeout, lockTerminal]);
 
   useEffect(() => {
-    if (!session) return undefined;
+    if (!session || isLocked || suspendValidation) return undefined;
     let checking = false;
     const validate = async () => {
       if (checking || !navigator.onLine) return;
@@ -148,7 +168,7 @@ export function useAuthSession() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [session]);
+  }, [session, isLocked, suspendValidation]);
 
   const refreshSession = useCallback(async () => {
     const requestId = ++validationSequence.current;
@@ -176,7 +196,9 @@ export function useAuthSession() {
   return {
     session,
     isLocked,
-    lockTerminal: () => { if (isOperatorMode()) { setIsLocked(true); void lockOperatorSession(); } },
+    lockPending,
+    lockError,
+    lockTerminal,
     unlockTerminal: () => setIsLocked(false),
     isLoading,
     error,

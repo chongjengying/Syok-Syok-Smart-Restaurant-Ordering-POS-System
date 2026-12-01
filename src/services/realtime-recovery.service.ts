@@ -6,23 +6,15 @@ export interface RealtimeRecoveryResult {
   shouldRefetch: boolean;
 }
 
-/**
- * Tracks one Supabase channel lifecycle. The first SUBSCRIBED event is part of
- * initial loading; every later SUBSCRIBED event is a reconnect and must refetch
- * authoritative state in case database changes were missed while disconnected.
- */
+/** Refetch after every successful subscription, including the first. Changes
+ * can occur between the initial read and the channel becoming subscribed. */
 export function createRealtimeRecoveryTracker() {
-  let hasSubscribed = false;
-
   return (status: string): RealtimeRecoveryResult => {
     const connected = status === 'SUBSCRIBED';
-    const shouldRefetch = connected && hasSubscribed;
-    if (connected) hasSubscribed = true;
-
     return {
       connected,
       failed: failureStatuses.has(status),
-      shouldRefetch,
+      shouldRefetch: connected,
     };
   };
 }

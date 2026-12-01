@@ -6,7 +6,7 @@ const corsHeaders = buildCorsHeaders('GET, POST, PATCH, DELETE, OPTIONS');
 // Accept the pre-canonical lifecycle name on reads/transition requests so a
 // rolling deployment cannot break table selection. The database trigger
 // canonicalizes OUT_OF_SERVICE to DISABLED.
-const statuses = new Set(['AVAILABLE', 'OCCUPIED', 'RESERVED', 'CLEANING', 'DISABLED', 'OUT_OF_SERVICE']);
+const statuses = new Set(['AVAILABLE', 'OCCUPIED', 'DIRTY', 'RESERVED', 'CLEANING', 'DISABLED', 'OUT_OF_SERVICE']);
 
 const jsonResponse = (status: number, body?: Record<string, unknown>) =>
   createJsonResponse(status, body, corsHeaders);

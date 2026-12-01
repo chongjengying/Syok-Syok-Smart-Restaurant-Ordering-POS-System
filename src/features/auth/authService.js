@@ -2,6 +2,8 @@ import {
   createAuthAccount,
   createAuthSession,
   createAnonymousSession,
+  fetchCompanyOnboardingStatus,
+  fetchCompanyOwnerStatus,
   destroyAuthSession,
   fetchAuthSession,
   fetchAuthUser,
@@ -23,7 +25,9 @@ import {
   subscribeToAuthState,
   verifyStaffPinToken,
 } from './authRepository';
-import { setOperatorMode } from '../../infrastructure/supabase/client';
+import { setOperatorMode, isOperatorMode } from '../../infrastructure/supabase/client';
+
+export const isOperationalStaffSession = () => isOperatorMode();
 
 export const AUTH_ERROR_CODES = Object.freeze({
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
@@ -48,7 +52,7 @@ export function mapAuthenticationError(error) {
   const message = String(error?.message || '').toLowerCase();
   const code = String(error?.code || '').toLowerCase();
   const status = Number(error?.status || 0);
-  if (!navigator.onLine || message.includes('fetch') || message.includes('network')) {
+  if (!navigator.onLine || status >= 500 || message.includes('fetch') || message.includes('network')) {
     return authError(AUTH_ERROR_CODES.CONNECTION_FAILED, 'Unable to reach the POS service. Check the connection and try again.');
   }
   if (status === 429 || message.includes('rate limit') || message.includes('too many')) {
@@ -103,7 +107,16 @@ async function getAdminContext(authUser) {
   if (result.error || !result.data) return null;
   const role = result.data.role_name || result.data.roles?.name || result.data.role;
   if (role !== 'ADMIN') return null;
-  return mapProfile(result.data, authUser);
+  const owner = await fetchCompanyOwnerStatus();
+  return { ...mapProfile(result.data, authUser), isCompanyOwner: !owner.error && owner.data === true };
+}
+
+async function getOnboardingContext(authUser) {
+  if (isOperatorMode() || authUser.is_anonymous) return { data: null, error: null };
+  const result = await fetchCompanyOnboardingStatus();
+  if (result.error) return result;
+  if (!['PENDING', 'BRANCH_PENDING'].includes(result.data)) return { data: null, error: null };
+  return { data: { id: authUser.id, name: authUser.user_metadata?.full_name || '', email: authUser.email || '', role: 'COMPANY_ONBOARDING', onboardingStage: result.data, status: 'ACTIVE' }, error: null };
 }
 
 export async function signUp(email, password, fullName) {
@@ -121,6 +134,14 @@ export async function signIn(email, password) {
   if (!normalizedEmail || !password) return validationError('Email and password are required.');
   const result = await createAuthSession(normalizedEmail, password);
   if (result.error) return { data: null, error: mapAuthenticationError(result.error) };
+  if (!result.data.user?.is_anonymous && !result.data.user?.email_confirmed_at) {
+    await destroyAuthSession();
+    return { data: null, error: authError(AUTH_ERROR_CODES.EMAIL_NOT_CONFIRMED, 'Confirm your email address before signing in.') };
+  }
+
+  const onboarding = await getOnboardingContext(result.data.user);
+  if (onboarding.error) { await destroyAuthSession(); return { data: null, error: mapAuthenticationError(onboarding.error) }; }
+  if (onboarding.data) return { data: { ...result.data, staff: onboarding.data }, error: null };
 
   // Resolve an email-authenticated administrator before attempting the
   // terminal fallback. Admin sessions must never be classified as devices.
@@ -204,9 +225,19 @@ export async function getValidatedSession() {
   if (!sessionResult.data.session) return { data: { session: null }, error: null };
   const userResult = await fetchAuthUser();
   if (userResult.error || !userResult.data.user) {
-    await destroyAuthSession();
-    return { data: { session: null }, error: mapAuthenticationError(userResult.error) };
+    const error = mapAuthenticationError(userResult.error);
+    // A temporary Auth outage cannot establish that the credential is invalid.
+    // Preserve it so the caller can retry; backend authorization remains required.
+    if (error.code !== AUTH_ERROR_CODES.CONNECTION_FAILED) await destroyAuthSession();
+    return { data: { session: null }, error };
   }
+  if (!userResult.data.user.is_anonymous && !userResult.data.user.email_confirmed_at) {
+    await destroyAuthSession();
+    return { data: { session: null }, error: authError(AUTH_ERROR_CODES.EMAIL_NOT_CONFIRMED, 'Confirm your email address before signing in.') };
+  }
+  const onboarding = await getOnboardingContext(userResult.data.user);
+  if (onboarding.error) return { data: { session: null }, error: mapAuthenticationError(onboarding.error) };
+  if (onboarding.data) return { data: { session: sessionResult.data.session, staff: onboarding.data }, error: null };
   const admin = await getAdminContext(userResult.data.user);
   if (admin) {
     if (admin.status !== 'ACTIVE') {
@@ -222,10 +253,22 @@ export async function getValidatedSession() {
   if (!staffResult.data) {
     setOperatorMode(false);
     const terminal = await fetchTerminalContext();
-    if (terminal.data?.ok) return { data: { session: sessionResult.data.session, staff: { id: userResult.data.user.id, name: terminal.data.terminalCode, status: 'ACTIVE', role: 'TERMINAL', terminal: terminal.data } }, error: null };
-    if (terminal.data?.ok === false) return { data: { session: sessionResult.data.session, staff: { id: userResult.data.user.id, name: 'Terminal setup', status: 'ACTIVE', role: 'TERMINAL_SETUP', terminal: terminal.data } }, error: null };
+    if (terminal.error || typeof terminal.data?.ok !== 'boolean') {
+      const { message, code, status } = terminal.error || {};
+      // A failed terminal lookup does not invalidate the saved Auth session.
+      return { data: { session: null }, error: mapAuthenticationError({ message, code, status: terminal.status || status }) };
+    }
+    const context = terminal.data;
+    const staff = {
+      id: userResult.data.user.id,
+      name: context.ok ? context.terminalCode : 'Terminal setup',
+      status: 'ACTIVE',
+      role: context.ok ? 'TERMINAL' : 'TERMINAL_SETUP',
+      terminal: context,
+    };
+    return { data: { session: sessionResult.data.session, staff }, error: null };
   }
-  if (!staffResult.data || staffResult.data.status !== 'ACTIVE') {
+  if (staffResult.data.status !== 'ACTIVE') {
     await destroyAuthSession();
     const status = staffResult.data?.status;
     return {
@@ -258,6 +301,8 @@ export async function getUserProfile() {
 export async function getProfile() {
   const userResult = await currentUser();
   if (userResult.error) return userResult;
+  const onboarding = await getOnboardingContext(userResult.data);
+  if (onboarding.error || onboarding.data) return onboarding;
   const admin = await getAdminContext(userResult.data);
   if (admin) return { data: admin, error: null };
   const staff = await fetchMyStaffSession();
@@ -289,11 +334,15 @@ export async function startStaffPinSession(userId, pin) {
     let body;
     try { body = context ? await context.json() : null; } catch { body = null; }
     const code = body?.code || exchange.error?.code;
-    const message = code === 'PIN_LOCKED'
+    const message = code === 'RATE_LIMIT_EXCEEDED'
+      ? 'Too many PIN attempts. Wait five minutes before trying again.'
+      : ['SESSION_EXPIRED', 'AUTHENTICATION_REQUIRED', 'DEVICE_AUTHENTICATION_INVALID', 'DEVICE_REVOKED', 'DEVICE_NOT_ACTIVATED'].includes(code)
+        ? 'Terminal access expired or is unavailable. Ask an administrator to sign in or activate this device again.'
+      : code === 'PIN_LOCKED'
       ? 'This PIN is temporarily locked. Try again in five minutes.'
       : code === 'PIN_SETUP_REQUIRED'
         ? 'Set your six-digit POS PIN before signing in.'
-      : code === 'INVALID_PIN' || code === 'STAFF_ACCESS_DENIED'
+      : ['INVALID_PIN', 'STAFF_ACCESS_DENIED', 'STAFF_NOT_FOUND', 'STAFF_INACTIVE', 'STAFF_ROLE_INACTIVE', 'STAFF_COMPANY_ACCESS_DENIED'].includes(code)
         ? 'Unable to sign in. Please verify your PIN or contact a manager.'
       : code === 'TERMINAL_UNAVAILABLE'
         ? 'This terminal is currently unavailable. Please contact an administrator.'
@@ -301,13 +350,15 @@ export async function startStaffPinSession(userId, pin) {
         ? 'This staff member is not assigned to the terminal outlet.'
       : code === 'STAFF_TERMINAL_ACCESS_DENIED'
         ? 'This staff member is not allowed to use this terminal.'
+      : code === 'STAFF_ALREADY_ACTIVE_ON_TERMINAL'
+        ? 'You are already signed in on another terminal. Use Switch Staff there to hand over an open shift, or sign out there if the shift is closed. Then try again here.'
       : code === 'TERMINAL_SESSION_REJECTED'
         ? 'The staff PIN was accepted, but the terminal session could not be created. Check terminal access and try again.'
       : code === 'SERVER_ERROR'
         ? 'PIN verification service is unavailable. Check the connection and try again.'
       : code === 'STAFF_AUTH_UNAVAILABLE'
         ? 'This staff profile is not linked to a Supabase Auth account. Recreate or invite this staff account from Admin.'
-        : body?.error || 'Unable to verify the PIN. Check the connection and try again.';
+        : 'Unable to verify the PIN. Check the connection and try again.';
     return { data: null, error: authError(code || 'PIN_EXCHANGE_FAILED', message) };
   }
   const verified = await verifyStaffPinToken();
@@ -353,6 +404,7 @@ export function updateStaffAccess(userId, role, status) {
 }
 
 export async function updateProfile(formData) {
+  if (isOperatorMode()) return validationError('Operational staff details must be updated in Admin → Staff.');
   const name = formData.name?.trim();
   const username = formData.username?.trim().toLowerCase();
   const phone = formData.phone?.trim() || '';

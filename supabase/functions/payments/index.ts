@@ -124,11 +124,7 @@ Deno.serve(async (request) => {
     }
 
     if (paymentAction) return jsonResponse(404, { error: 'Payment resource was not found.' });
-    const { data: providerRows } = await supabase.rpc('list_payment_providers');
-    const providers = Array.isArray(providerRows) ? providerRows.filter((provider) => provider.enabled) : [];
-    return jsonResponse(200, { data: { methods: getPaymentCapabilities().map((capability) => (
-      ['QR', 'EWALLET'].includes(capability.method) ? { ...capability, available: providers.length > 0, providers } : capability
-    )) } });
+    return jsonResponse(200, { data: { methods: getPaymentCapabilities() } });
   }
 
   const { data: canUsePayments } = await supabase.rpc('has_pos_permission', { p_permission: 'payment.view' });
@@ -238,6 +234,7 @@ Deno.serve(async (request) => {
       return jsonResponse(400, { error: 'Split payment details are invalid.', code: 'INVALID_SPLIT_PAYMENT' });
     }
     if (!methods.has(method)) return jsonResponse(400, { error: 'paymentMethod is invalid.', code: 'INVALID_PAYMENT_METHOD' });
+    if (method !== 'CASH') return jsonResponse(503, { error: 'This payment method is unavailable until trusted provider confirmation is configured.', code: 'PAYMENT_PROVIDER_UNAVAILABLE' });
     if (['QR', 'EWALLET'].includes(method) && !providerId) return jsonResponse(400, { error: 'providerId is required.', code: 'PAYMENT_PROVIDER_REQUIRED' });
     if (!idempotencyKey || idempotencyKey.length > 128) {
       return jsonResponse(400, { error: 'idempotencyKey is invalid.', code: 'IDEMPOTENCY_KEY_REQUIRED' });
@@ -268,9 +265,7 @@ Deno.serve(async (request) => {
       return jsonResponse(400, { error: 'Select an equal split.', code: 'EQUAL_SPLIT_BILL_REQUIRED' });
     }
 
-    const providerResult = ['QR', 'EWALLET'].includes(method)
-      ? { confirmed: true, provider: providerId, transactionReference: paymentReference || null }
-      : await createPaymentProvider(method as PaymentRequest['method']).process({ orderId, amount: amount ? Number(amount) : 0, method: method as PaymentRequest['method'], idempotencyKey });
+    const providerResult = await createPaymentProvider(method as PaymentRequest['method']).process({ orderId, amount: amount ? Number(amount) : 0, method: method as PaymentRequest['method'], idempotencyKey });
     if (!providerResult.confirmed) return jsonResponse(503, { error: providerResult.error || 'Payment provider did not confirm the transaction.', code: 'PAYMENT_PROVIDER_UNAVAILABLE', retryable: providerResult.retryable || false });
 
     const { data, error } = await supabase.rpc('process_pos_split_payment', {
@@ -329,6 +324,7 @@ Deno.serve(async (request) => {
   const submitTakeaway = body.submitTakeaway === true;
   if (!orderId || orderId.length > 128) return jsonResponse(400, { error: 'orderId is invalid.' });
   if (!methods.has(method)) return jsonResponse(400, { error: 'paymentMethod is invalid.' });
+  if (method !== 'CASH') return jsonResponse(503, { error: 'This payment method is unavailable until trusted provider confirmation is configured.', code: 'PAYMENT_PROVIDER_UNAVAILABLE' });
   if (['QR', 'EWALLET'].includes(method) && !providerId) return jsonResponse(400, { error: 'providerId is required.', code: 'PAYMENT_PROVIDER_REQUIRED' });
   if (!Number.isFinite(finalAmount) || finalAmount <= 0) return jsonResponse(400, { error: 'finalAmount is invalid.' });
   if (!Number.isFinite(receivedAmount) || (method === 'CASH' && receivedAmount < finalAmount)) {

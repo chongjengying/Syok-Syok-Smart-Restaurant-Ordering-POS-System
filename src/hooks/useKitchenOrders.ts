@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getKitchenQueue,
   subscribeToKitchenQueue,
@@ -12,14 +12,21 @@ export function useKitchenOrders(enabled = true, pageSize = 25) {
   const [total, setTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(Boolean(enabled));
   const [error, setError] = useState('');
+  const [realtimeError, setRealtimeError] = useState('');
+  const lifecycle = useRef<AbortController | null>(null);
+  const requestSequence = useRef(0);
+  const invalidate = useCallback(() => { requestSequence.current++; }, []);
 
   const refresh = useCallback(async (
     { signal, silent = false }: { signal?: AbortSignal; silent?: boolean } = {},
   ) => {
     if (!enabled) return;
+    const request = ++requestSequence.current;
     if (!silent) setIsLoading(true);
-    const result = await getKitchenQueue({ signal, page, pageSize });
-    if (signal?.aborted) return;
+    const requestSignal = signal || lifecycle.current?.signal;
+    if (requestSignal?.aborted) return;
+    const result = await getKitchenQueue({ signal: requestSignal, page, pageSize });
+    if (requestSignal?.aborted || request !== requestSequence.current) return;
     if (result.error || !result.data) {
       setError(result.error?.message || 'Unable to load the kitchen queue.');
     } else {
@@ -27,18 +34,20 @@ export function useKitchenOrders(enabled = true, pageSize = 25) {
       setTotal(result.data.total);
       setError('');
     }
-    if (!silent) setIsLoading(false);
+    setIsLoading(false);
   }, [enabled, page, pageSize]);
 
   useEffect(() => {
     if (!enabled) {
       setOrders([]);
       setError('');
+      setRealtimeError('');
       setIsLoading(false);
       return undefined;
     }
 
     const controller = new AbortController();
+    lifecycle.current = controller;
     let active = true;
     const trackRealtime = createRealtimeRecoveryTracker();
     void refresh({ signal: controller.signal });
@@ -47,18 +56,20 @@ export function useKitchenOrders(enabled = true, pageSize = 25) {
       (status) => {
         const realtime = trackRealtime(status);
         if (active && realtime.failed) {
-          setError('Live kitchen updates are temporarily unavailable.');
+          setRealtimeError('Live kitchen updates are temporarily unavailable.');
         }
+        if (active && realtime.connected) setRealtimeError('');
         if (active && realtime.shouldRefetch) void refresh({ silent: true });
       },
     );
 
     return () => {
       active = false;
+      invalidate();
       controller.abort();
       unsubscribe();
     };
-  }, [enabled, refresh]);
+  }, [enabled, refresh, invalidate]);
 
-  return { orders, isLoading, error, refresh, page, setPage, pageSize, total };
+  return { orders, isLoading, error: error || realtimeError, refresh, page, setPage, pageSize, total };
 }

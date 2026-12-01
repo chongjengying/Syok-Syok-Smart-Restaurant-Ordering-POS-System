@@ -1,7 +1,10 @@
+import { PosCurrencyContext } from '../hooks/usePosMoney';
+import PosMessageDialog from '../components/PosMessageDialog';
+import ActiveShiftDialog from '../components/ActiveShiftDialog';
 import { isOperatorMode } from '../infrastructure/supabase/client';
 import { endOperatorSession, resolveTerminal } from '../services/terminal-context.service';
-import { getCurrentCashierShift, resetPosDevice } from '../services/organization.service';
-import { clearDeviceCredential } from '../infrastructure/supabase/deviceCredential';
+import { getCurrentCashierShift } from '../services/organization.service';
+import { clearDeviceCredential, getDeviceCredential, hasSavedTerminalRegistration } from '../infrastructure/supabase/deviceCredential';
 import { shiftError } from '../shared/shiftPresentation';
 import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import IpadShell from '../components/IpadShell';
@@ -17,6 +20,7 @@ import SplitBillScreen from '../components/SplitBillScreen';
 import OrderDetailScreen from '../components/OrderDetailScreen';
 import OrderStatusScreen from '../components/OrderStatusScreen';
 import AuthScreen from '../components/AuthScreen';
+import CompanyOnboarding from '../components/CompanyOnboarding';
 import ProfileModal from '../components/ProfileModal';
 import { useAuthSession } from '../hooks/useAuthSession';
 import { useCart } from '../hooks/useCart';
@@ -26,8 +30,9 @@ import { useProfile } from '../hooks/useProfile';
 import { usePermissions } from '../hooks/usePermissions';
 import { useUnpaidOrders } from '../hooks/useUnpaidOrders';
 import { clearProductCache } from '../services/product-cache.service';
+import { getProductById } from '../services/catalog.service';
 import { changeCartItemQuantity, removeCartItem as removeCartEntry } from '../services/cart.service';
-import { getPriceChangeMessage, getUserErrorMessage } from '../shared/errorMessages';
+import { getErrorCode, getPriceChangeMessage, getUserErrorMessage } from '../shared/errorMessages';
 import { hasPosCapability, POS_CAPABILITIES } from '../shared/permissions';
 import { getStoredLanguage, LANGUAGE_STORAGE_KEY, SUPPORTED_LANGUAGES, translate } from '../utils/i18n';
 import { usePosDisplaySettings } from '../hooks/usePosDisplaySettings';
@@ -39,7 +44,7 @@ import TerminalSetupScreen from '../components/TerminalSetupScreen';
 import PosStartupScreen from '../components/PosStartupScreen';
 import TerminalLockScreen from '../components/TerminalLockScreen';
 import CashShiftScreen from '../components/CashShiftScreen';
-import { signInAnonymously } from '../features/auth/authService';
+import { AUTH_ERROR_CODES, signInAnonymously } from '../features/auth/authService';
 
 const KitchenScreen = lazy(() => import('../components/KitchenScreen'));
 const ReadyToServeScreen = lazy(() => import('../components/ReadyToServeScreen'));
@@ -62,15 +67,16 @@ function adminLandingUrl() {
 }
 
 export default function App() {
+  const [staffTransitioning, setStaffTransitioning] = useState(false);
   const [posStartup, setPosStartup] = useState(() => globalThis.location?.pathname === '/pos' && !globalThis.location?.hash?.startsWith('#admin/'));
   const [posEntryPath, setPosEntryPath] = useState(() => {
     const path = globalThis.location?.pathname || '/';
     if (globalThis.location?.hash?.startsWith('#admin/')) return '/admin';
     if (!isPosPath(path)) return path;
-    return globalThis.localStorage?.getItem('pos.terminal.credential.v1') ? '/pos/login' : '/pos/setup';
+    return hasSavedTerminalRegistration() ? '/pos/login' : '/pos/setup';
   });
   // Auth State
-  const { session, isLoading: authLoading, refreshSession, signOut, isPasswordRecovery, finishPasswordRecovery, notice: sessionNotice, clearNotice, isLocked, lockTerminal, unlockTerminal } = useAuthSession();
+  const { session, isLoading: authLoading, error: authError, refreshSession, signOut, isPasswordRecovery, finishPasswordRecovery, notice: sessionNotice, clearNotice, isLocked, lockPending, lockError, lockTerminal, unlockTerminal } = useAuthSession({ suspendValidation: staffTransitioning });
   const {
     profile,
     isLoading: profileLoading,
@@ -79,31 +85,48 @@ export default function App() {
   } = useProfile(session?.user?.id ? `${session.user.id}:${isOperatorMode()}` : '');
   const permissionState = usePermissions(session?.user?.id ? `${session.user.id}:${isOperatorMode()}` : '');
   const [operatorReady, setOperatorReady] = useState(false);
+  const [staffPinSetupComplete, setStaffPinSetupComplete] = useState(false);
   const [terminalContext, setTerminalContext] = useState(null);
+  const [terminalCheckError, setTerminalCheckError] = useState(false);
+  const [terminalCheckAttempt, setTerminalCheckAttempt] = useState(0);
+  const [retryingTerminalSession, setRetryingTerminalSession] = useState(false);
+  const [terminalSetupRequested, setTerminalSetupRequested] = useState(false);
   const [activeShift, setActiveShift] = useState(null);
   const [signOutBlocked, setSignOutBlocked] = useState(false);
   const [posRequested, setPosRequested] = useState(false);
   const adminAccount = !isOperatorMode() && (profile?.role === 'ADMIN' || hasAdminWorkspaceAccess(permissionState.permissions));
+  const replacingTerminal = terminalSetupRequested && Boolean(session) && !isPasswordRecovery && !adminAccount && !operatorReady && !isOperatorMode();
   const effectivePermissions = useMemo(() => permissionState.permissions || [], [permissionState.permissions]);
   const hasEffectivePermission = (permission) => effectivePermissions.includes(permission);
-  const staffHandoff = useStaffHandoff(Boolean(session) && !operatorReady && !adminAccount && terminalContext?.ok === true, session?.user?.id || '');
+  const staffHandoff = useStaffHandoff(Boolean(session) && !replacingTerminal && !operatorReady && !adminAccount && terminalContext?.ok === true, session?.user?.id || '');
   useEffect(() => {
     if (!isOperatorMode() && !adminAccount && profile?.role?.startsWith('TERMINAL')) setOperatorReady(false);
   }, [adminAccount, profile]);
   useEffect(() => {
+    // An administrator may unbind this device while a replacement code is being entered.
+    if (replacingTerminal) return undefined;
     let active = true;
     // Admin accounts use the account session and do not need a physical
     // terminal binding. Wait for profile resolution before deciding whether
     // this session belongs to a POS device.
-    if (!session || profileLoading || adminAccount || (session.user?.is_anonymous && !isPosPath(globalThis.location?.pathname || ''))) {
+    if (!session || profileLoading || adminAccount || (session.user?.is_anonymous && !isPosPath(globalThis.location?.pathname || '')) || profile?.role === 'COMPANY_ONBOARDING') {
       if (!session) deviceResetHandled.current = false;
       if (!session || adminAccount) setTerminalContext(null);
       return () => { active = false; };
     }
+    const deviceProof = getDeviceCredential();
     void resolveTerminal().then(async (result) => {
-      if (!active) return;
+      if (!active || deviceProof !== getDeviceCredential()) return;
+      if (result.error || !result.data) {
+        if (isPosPath(globalThis.location?.pathname || '')) {
+          setTerminalContext(null);
+          setTerminalCheckError(true);
+        }
+        return;
+      }
+      setTerminalCheckError(false);
       setTerminalContext(result.data || null);
-      if (['TERMINAL_AUTH_NOT_BOUND','DEVICE_AUTHENTICATION_INVALID','DEVICE_REVOKED','DEVICE_NOT_ACTIVATED'].includes(result.data?.code) && globalThis.localStorage?.getItem('pos.terminal.credential.v1') && !deviceResetHandled.current) {
+      if (isPosPath(globalThis.location?.pathname || '') && ['TERMINAL_AUTH_NOT_BOUND','DEVICE_AUTHENTICATION_INVALID','DEVICE_REVOKED','DEVICE_NOT_ACTIVATED'].includes(result.data?.code) && hasSavedTerminalRegistration() && !deviceResetHandled.current) {
         deviceResetHandled.current = true;
         clearDeviceCredential();
         setOperatorReady(false);
@@ -111,9 +134,14 @@ export default function App() {
         globalThis.history?.replaceState(null, '', '/pos/setup');
         await signOut();
       }
+    }).catch(() => {
+      if (active && deviceProof === getDeviceCredential() && isPosPath(globalThis.location?.pathname || '')) {
+        setTerminalContext(null);
+        setTerminalCheckError(true);
+      }
     });
     return () => { active = false; };
-  }, [adminAccount, operatorReady, profileLoading, session, signOut]);
+  }, [adminAccount, operatorReady, profileLoading, profile?.role, replacingTerminal, session, signOut, terminalCheckAttempt]);
 
   // Navigation includes order list → detail → payment → confirmation.
   const [currentScreen, setCurrentScreen] = useState(() => globalThis.location?.hash?.startsWith('#admin/') ? 'admin' : 'welcome');
@@ -133,7 +161,7 @@ export default function App() {
   useEffect(() => {
     if (!session) anonymousAttempted.current = false;
   }, [session]);
-  const displaySettings = usePosDisplaySettings(Boolean(session));
+  const displaySettings = usePosDisplaySettings(Boolean(session) && !profileLoading && profile?.status === 'ACTIVE' && (profile.role === 'ADMIN' || operatorReady), profile?.role !== 'ADMIN');
   const configuredLanguages = Array.isArray(displaySettings?.enabledLanguages)
     ? SUPPORTED_LANGUAGES.filter((code) => displaySettings.enabledLanguages.includes(code))
     : [];
@@ -151,12 +179,12 @@ export default function App() {
       return;
     }
     if (!isPosPath(globalThis.location?.pathname || '')) return;
-    const hasRegisteredDevice = Boolean(globalThis.localStorage?.getItem('pos.terminal.credential.v1'));
-    const next = hasRegisteredDevice ? '/pos/login' : '/pos/setup';
+    if (posEntryPath === '/pos/error') { setPosStartup(false); return; }
+    const next = replacingTerminal || !hasSavedTerminalRegistration() ? '/pos/setup' : '/pos/login';
     if (next !== posEntryPath) setPosEntryPath(next);
     if (globalThis.location?.pathname !== next) globalThis.history?.replaceState(null, '', next);
     setPosStartup(false);
-  }, [posEntryPath]);
+  }, [posEntryPath, replacingTerminal]);
 
   useEffect(() => {
     if (!session || profileLoading || permissionState.isLoading || !adminAccount || isOperatorMode()) return;
@@ -168,7 +196,7 @@ export default function App() {
   useEffect(() => {
     if (authLoading || session || posStartup || isPasswordRecovery || anonymousAttempted.current) return;
     if (!isPosPath(globalThis.location?.pathname || '')) return;
-    if (!posEntryPath.startsWith('/pos') || (posEntryPath !== '/pos/setup' && !globalThis.localStorage?.getItem('pos.terminal.credential.v1'))) return;
+    if (posEntryPath !== '/pos/setup' || hasSavedTerminalRegistration()) return;
     anonymousAttempted.current = true;
     void signInAnonymously().then(async result => {
       if (result.error) {
@@ -191,7 +219,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [diningMode, setDiningMode] = useState('takeaway'); // 'dine-in' | 'takeaway'
   const [selectedTable, setSelectedTable] = useState(null);
-  const { tables, isLoading: tablesLoading, error: tablesError, refresh: refreshTables } = useTables(Boolean(session) && operatorReady && isOperatorMode());
+  const { tables, isLoading: tablesLoading, error: tablesError, refresh: refreshTables } = useTables(Boolean(session) && operatorReady && isOperatorMode() && !isLocked && !staffTransitioning);
   const [grandTotal, setGrandTotal] = useState(0);
   const [orderContextError, setOrderContextError] = useState('');
   const [isOpeningOrder, setIsOpeningOrder] = useState(false);
@@ -199,18 +227,22 @@ export default function App() {
   const [orderSubmitError, setOrderSubmitError] = useState('');
   const [orderNotice, setOrderNotice] = useState('');
   const [isSendingOrder, setIsSendingOrder] = useState(false);
+  const openingCustomization = useRef(false);
   const takeawayConfirmationInFlight = useRef(false);
   const [takeawayPackaging, setTakeawayPackaging] = useState(['PAPER_BAG', 'NAPKIN']);
-  const canStartOrder = hasEffectivePermission('order.create') && hasPosCapability(profile?.role, POS_CAPABILITIES.START_ORDER);
+  const orderPermissions = ['order.create', 'order.view', 'order.edit', 'order.submit'];
+  const canStartOrder = orderPermissions.every(hasEffectivePermission) && hasPosCapability(profile?.role, POS_CAPABILITIES.START_ORDER);
+  const orderSetupIncomplete = hasPosCapability(profile?.role, POS_CAPABILITIES.START_ORDER) && orderPermissions.some(hasEffectivePermission) && !canStartOrder;
   const canAccessCashShift = hasEffectivePermission('cash.shift.view');
   const canMoveCash = hasEffectivePermission('cash.movement');
   const canAccessUnpaidOrders = hasEffectivePermission('order.view') && hasPosCapability(profile?.role, POS_CAPABILITIES.VIEW_UNPAID_ORDERS);
-  const canAccessPayments = hasEffectivePermission('payment.view') && hasPosCapability(profile?.role, POS_CAPABILITIES.TAKE_PAYMENT);
+  const canAccessPayments = hasEffectivePermission('payment.view') && hasEffectivePermission('payment.create') && hasPosCapability(profile?.role, POS_CAPABILITIES.TAKE_PAYMENT);
+  const canApplyVoucher = hasEffectivePermission('voucher.apply');
   const {
     orders: unpaidOrders,
     isLoading: unpaidOrdersLoading,
     error: unpaidOrdersError,
-  } = useUnpaidOrders(Boolean(session) && currentScreen === 'tableSelection' && canAccessUnpaidOrders, 100);
+  } = useUnpaidOrders(Boolean(session) && currentScreen === 'tableSelection' && canAccessUnpaidOrders && !isLocked, 100);
   const activeTakeawayOrders = unpaidOrders.filter((order) => order.diningMode === 'takeaway');
   const selectedTableLabel = tables.find((table) => table.id === selectedTable)?.tableNumber || '';
   const {
@@ -239,6 +271,7 @@ export default function App() {
     diningMode,
     tableId: selectedTable,
     tableLabel: selectedTableLabel,
+    canApplyVoucher,
   });
 
   // Customization Modal State
@@ -253,8 +286,12 @@ export default function App() {
     if (isOperatorMode()) {
       const ended = await endOperatorSession();
       if (ended.error) {
-        setOrderContextError(ended.error.message === 'ACTIVE_SHIFT_SIGN_OUT_BLOCKED' ? 'Close the current shift before signing out, or use Switch Staff to hand over.' : ended.error.message);
-        if (ended.error.message === 'ACTIVE_SHIFT_SIGN_OUT_BLOCKED') setSignOutBlocked(true);
+        if (getErrorCode(ended.error) === 'ACTIVE_SHIFT_SIGN_OUT_BLOCKED') {
+          setOrderContextError('');
+          setSignOutBlocked(true);
+          return { ...ended, handled: true };
+        }
+        setOrderContextError(getUserErrorMessage(ended.error));
         return ended;
       }
       setIsProfileOpen(false);
@@ -284,7 +321,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    if (!operatorReady || !isOperatorMode() || !(permissionState.permissions || []).includes('cash.shift.view')) { setActiveShift(null); return undefined; }
+    if (isLocked || staffTransitioning || !operatorReady || !isOperatorMode() || !(permissionState.permissions || []).includes('cash.shift.view')) { setActiveShift(null); return undefined; }
     const load = async () => {
       const result = await getCurrentCashierShift();
       if (active && !result.error) setActiveShift(result.data || null);
@@ -292,7 +329,7 @@ export default function App() {
     void load();
     const timer = window.setInterval(load, 10000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [operatorReady, currentScreen, permissionState.permissions]);
+  }, [operatorReady, currentScreen, isLocked, staffTransitioning, permissionState.permissions]);
 
   const handleAuthenticatedLogin = async () => {
     const result = await refreshSession();
@@ -305,49 +342,66 @@ export default function App() {
     return result;
   };
 
-  const handleSwitchStaff = async () => {
-    await discardDraft();
-    const ended = await endOperatorSession({ handoff: true });
-    if (ended.error) { setOrderContextError(ended.error.message); return; }
-    unlockTerminal();
-    setPosRequested(true);
-    setIsProfileOpen(false);
-    globalThis.history?.replaceState(null, '', '/pos/login');
-    setCurrentScreen('welcome');
-    clearCart();
-    clearProductCache();
-    resetCheckout();
-    appliedRoleLanding.current = false;
-    setOperatorReady(false);
+  const retryTerminalCheck = () => {
+    if (session) {
+      setTerminalCheckError(false);
+      setTerminalCheckAttempt(value => value + 1);
+      return;
+    }
+    setRetryingTerminalSession(true);
+    void refreshSession().catch(() => setTerminalCheckError(true)).finally(() => setRetryingTerminalSession(false));
   };
 
-  const handleChangeTerminal = async () => {
-    if (!hasEffectivePermission('terminal.deactivate') || !terminalContext?.terminalId) {
-      setOrderContextError('You do not have permission to unbind this device.');
-      return;
-    }
-    const unbound = await resetPosDevice(terminalContext.terminalId);
-    if (unbound.error) { setOrderContextError(unbound.error.message === 'ACTIVE_SHIFT_DEVICE_CHANGE_BLOCKED' ? 'Close the current shift before unbinding this device.' : unbound.error.message); return; }
-    await discardDraft();
-    const ended = await endOperatorSession();
-    if (ended.error) {
-      setOrderContextError(ended.error.message);
-      return;
-    }
-    const result = await signOut();
-    if (result.error) {
-      setOrderContextError(result.error.message);
-      return;
-    }
+  const startNewTerminalSetup = () => {
     clearDeviceCredential();
-    setOperatorReady(false);
-    setTerminalContext(null);
+    anonymousAttempted.current = false;
+    setTerminalSetupRequested(false);
+    setTerminalCheckError(false);
     setPosEntryPath('/pos/setup');
     globalThis.history?.replaceState(null, '', '/pos/setup');
-    setCurrentScreen('welcome');
-    clearCart();
-    clearProductCache();
-    resetCheckout();
+  };
+
+  const cancelTerminalSetup = () => {
+    setTerminalContext(null);
+    setTerminalSetupRequested(false);
+  };
+
+  const continueToStaffSignIn = async () => {
+    const result = await resolveTerminal();
+    if (result.error || result.data?.ok !== true) return result;
+    const refreshed = await refetchProfile({ background: true });
+    if (refreshed?.error || refreshed?.data?.role !== 'TERMINAL') {
+      return { ...result, error: refreshed?.error || new Error('Terminal profile could not be loaded.') };
+    }
+    setTerminalContext(result.data);
+    setTerminalSetupRequested(false);
+    setPosEntryPath('/pos/login');
+    globalThis.history?.replaceState(null, '', '/pos/login');
+    return result;
+  };
+
+  const handleSwitchStaff = async () => {
+    if (staffTransitioning) return;
+    setStaffTransitioning(true);
+    try {
+      const discarded = await discardDraft();
+      if (discarded.error) { setOrderContextError(discarded.error.message); return; }
+      const ended = await endOperatorSession({ handoff: true });
+      if (ended.error) { setOrderContextError(ended.error.message); return; }
+      staffHandoff.cancel();
+      unlockTerminal();
+      setPosRequested(true);
+      setIsProfileOpen(false);
+      globalThis.history?.replaceState(null, '', '/pos/login');
+      setCurrentScreen('welcome');
+      clearCart();
+      clearProductCache();
+      resetCheckout();
+      appliedRoleLanding.current = false;
+      setOperatorReady(false);
+    } finally {
+      setStaffTransitioning(false);
+    }
   };
 
   // Listen for PWA Install Prompt & Network Online/Offline
@@ -397,13 +451,22 @@ export default function App() {
   };
 
   // Customization Handlers
-  const handleOpenCustomization = (dish, existingCartItem = null, index = -1) => {
-    setActiveCustomization({
-      isOpen: true,
-      dish,
-      existingCartItem,
-      cartItemIndex: index
-    });
+  const handleOpenCustomization = async (dish, existingCartItem = null, index = -1) => {
+    if (openingCustomization.current) return;
+    openingCustomization.current = true;
+    try {
+      const current = await getProductById(dish.id);
+      if (current.error || !current.data) {
+        setOrderContextError(getUserErrorMessage(current.error, 'This product is no longer available. Refresh the menu and choose another item.'));
+        return;
+      }
+      setOrderContextError('');
+      setActiveCustomization({ isOpen: true, dish: current.data, existingCartItem, cartItemIndex: index });
+    } catch (error) {
+      setOrderContextError(getUserErrorMessage(error, 'Unable to refresh this product. Check the network and try again.'));
+    } finally {
+      openingCustomization.current = false;
+    }
   };
 
   const handleCloseCustomization = () => {
@@ -420,18 +483,20 @@ export default function App() {
     replaceCart(nextCart);
     const result = await saveDraftCart(nextCart);
     if (result.error) {
-      setOrderSubmitError(getUserErrorMessage(result.error, 'Unable to save the order draft.'));
+      const message = getUserErrorMessage(result.error, 'Unable to save the order draft.');
+      setOrderSubmitError(message);
       replaceCart(result.restoredCart ?? draftCart);
-      return false;
+      return Object.assign(new Error(message), { code: result.error.code });
     }
-    return true;
+    return null;
   };
 
   const handleSaveCustomization = async (newItem, index) => {
     const nextCart = index < 0
       ? [...cart, newItem]
       : cart.map((entry, entryIndex) => (entryIndex === index ? newItem : entry));
-    if (!(await persistCart(nextCart))) return;
+    const error = await persistCart(nextCart);
+    if (error) throw error;
     handleCloseCustomization();
   };
 
@@ -446,17 +511,21 @@ export default function App() {
   const handleClearCart = async () => { await persistCart([]); };
 
   // Flow Navigation Handlers
-  const handleStartOrder = async () => {
-    const currentShift = await getCurrentCashierShift();
-    if (currentShift.error) {
-      setOrderContextError(shiftError(currentShift.error));
-      return;
+  const handleStartOrder = async (mode = 'dine-in') => {
+    if (canAccessCashShift) {
+      const currentShift = await getCurrentCashierShift();
+      if (currentShift.error) {
+        setOrderContextError(shiftError(currentShift.error));
+        return;
+      }
+      if (!currentShift.data?.id) {
+        setOrderContextError('Open a shift before starting an order.');
+        setCurrentScreen('cashShift');
+        return;
+      }
     }
-    if (!currentShift.data?.id) {
-      setOrderContextError('Open a shift before starting an order.');
-      if (canAccessCashShift) setCurrentScreen('cashShift');
-      return;
-    }
+    // Order creation still atomically requires an open shift on the backend.
+    // Waiters do not need access to the drawer's financial summary to order.
     setStayOnDashboard(false);
     const discarded = await discardDraft();
     if (discarded.error) {
@@ -465,7 +534,7 @@ export default function App() {
     }
     clearCart();
     startNewOrderContext();
-    setDiningMode('dine-in');
+    setDiningMode(mode === 'takeaway' ? 'takeaway' : 'dine-in');
     setSelectedTable(null);
     setGrandTotal(0);
     setOrderContextError('');
@@ -510,6 +579,7 @@ export default function App() {
       setIsSendingOrder(false);
     }
     if (result.error) {
+      if (result.restoredCart) replaceCart(result.restoredCart);
       setOrderSubmitError(getUserErrorMessage(result.error, tr('unexpectedRetry')));
       return result;
     }
@@ -536,13 +606,18 @@ export default function App() {
   };
 
   const handleSendOrder = async (computedTotal) => {
-    const expectedTotal = Number(authoritativeTotal || 0) + Number(computedTotal || 0);
+    const expectedTotal = Number(computedTotal || 0);
     setGrandTotal(computedTotal);
     setOrderSubmitError('');
     setIsSendingOrder(true);
-    const result = await sendOrder();
-    setIsSendingOrder(false);
+    let result;
+    try {
+      result = await sendOrder();
+    } catch (error) {
+      result = { data: null, error };
+    } finally { setIsSendingOrder(false); }
     if (result.error) {
+      if (result.restoredCart) replaceCart(result.restoredCart);
       setOrderSubmitError(getUserErrorMessage(result.error, tr('unexpectedRetry')));
       return result;
     }
@@ -748,7 +823,7 @@ export default function App() {
     setCurrentScreen(activeOrder.status === 'DRAFT' || draftCart.length > 0 ? 'menu' : 'orderStatus');
   }, [activeOrder, checkoutRestoring, currentScreen, draftCart.length, stayOnDashboard]);
 
-  const canAccessKitchen = hasEffectivePermission('order.view') && hasPosCapability(profile?.role, POS_CAPABILITIES.OPERATE_KITCHEN);
+  const canAccessKitchen = (hasEffectivePermission('order.view') || hasEffectivePermission('order.kitchen.manage')) && hasPosCapability(profile?.role, POS_CAPABILITIES.OPERATE_KITCHEN);
   const canAccessReadyToServe = hasEffectivePermission('order.view') && hasPosCapability(profile?.role, POS_CAPABILITIES.SERVE_ORDER);
   const canAccessReports = hasEffectivePermission('report.view') && hasPosCapability(profile?.role, POS_CAPABILITIES.VIEW_REPORTS);
   const canAccessTables = hasEffectivePermission('table.view') && hasPosCapability(profile?.role, POS_CAPABILITIES.OPERATE_TABLES);
@@ -770,6 +845,7 @@ export default function App() {
   useEffect(() => {
     if (!session) {
       setPosRequested(false);
+      setStaffPinSetupComplete(false);
       appliedRoleLanding.current = false;
       landingSessionId.current = '';
       setOperatorReady(false);
@@ -780,7 +856,7 @@ export default function App() {
       landingSessionId.current = session.user.id;
     }
     if (!operatorReady) return;
-    if (!profile || profile.status !== 'ACTIVE' || profileLoading || permissionState.isLoading || appliedRoleLanding.current) return;
+    if (!profile || profile.status !== 'ACTIVE' || profileLoading || permissionState.isLoading || (profile.role === 'KITCHEN' && permissionState.error) || appliedRoleLanding.current) return;
     appliedRoleLanding.current = true;
     const landing = isOperatorMode() ? (profile.role === 'KITCHEN' ? 'kitchen' : 'welcome') : adminAccount ? 'admin' : getRoleLanding(profile.role);
     if (landing === 'admin') {
@@ -793,17 +869,23 @@ export default function App() {
       globalThis.history?.replaceState(null, '', globalThis.location?.pathname?.startsWith('/pos') ? '/pos/sales' : globalThis.location?.pathname || '/');
       setCurrentScreen('welcome');
     }
-  }, [adminAccount, operatorReady, permissionState.isLoading, profile, profileLoading, session]);
+  }, [adminAccount, operatorReady, permissionState.error, permissionState.isLoading, profile, profileLoading, session]);
 
   useEffect(() => {
-    if (!session || !profile || profileLoading || permissionState.isLoading) return;
+    if (!session || !profile || profileLoading || permissionState.isLoading || (profile.role === 'KITCHEN' && permissionState.error)) return;
     if (currentScreen === 'admin' && canAccessAdmin) return;
     if (!canAccessProtectedScreen(currentScreen, profile?.role, effectivePermissions)) {
       globalThis.history?.replaceState(null, '', globalThis.location?.pathname || '/');
       setCurrentScreen(profile?.role === 'KITCHEN' && canAccessKitchen ? 'kitchen' : 'welcome');
     }
-  }, [canAccessAdmin, canAccessKitchen, canAccessPayments, canAccessReadyToServe, canAccessReports, canAccessTables, canAccessUnpaidOrders, canStartOrder, currentScreen, effectivePermissions, permissionState.isLoading, profile, profileLoading, session]);
+  }, [canAccessAdmin, canAccessKitchen, canAccessPayments, canAccessReadyToServe, canAccessReports, canAccessTables, canAccessUnpaidOrders, canStartOrder, currentScreen, effectivePermissions, permissionState.error, permissionState.isLoading, profile, profileLoading, session]);
   // Show a full-screen loading state while checking session
+  if (staffTransitioning) {
+    return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><StaffAccessStatusScreen isOnline={isOnline} mode="checking" /></IpadShell>;
+  }
+  if (isLocked) {
+    return <><TerminalLockScreen staff={profile} onUnlock={unlockTerminal} onLogout={handleLogout} onSwitchStaff={handleSwitchStaff} lockPending={lockPending} lockError={lockError} onRetryLock={lockTerminal} />{signOutBlocked && <ActiveShiftDialog locked lang={lang} onDismiss={() => setSignOutBlocked(false)} />}</>;
+  }
   if (posStartup) {
     return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><PosStartupScreen /></IpadShell>;
   }
@@ -828,18 +910,33 @@ export default function App() {
     </IpadShell>;
   }
 
+  const posRouteRequested = isPosPath(globalThis.location?.pathname || '') || posEntryPath.startsWith('/pos');
+  const restoringSavedSession = !session && hasSavedTerminalRegistration();
+  if (!isPasswordRecovery && posRouteRequested && !adminAccount && (terminalCheckError || restoringSavedSession)) {
+    const sessionMissing = restoringSavedSession && (!authError || authError.code === AUTH_ERROR_CODES.SESSION_EXPIRED);
+    return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}>
+      <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[#0A0A0F] p-8 text-center text-white">
+        <h1 className="text-2xl font-black">{sessionMissing ? 'Device sign-in required' : 'Unable to check this terminal'}</h1>
+        <p className="max-w-md text-sm text-gray-300">{sessionMissing
+          ? 'The saved device sign-in is unavailable. Retry the connection, or ask an administrator to replace this device and issue a new activation code.'
+          : 'Check your connection and try again. Any saved device registration is kept.'}</p>
+        <button type="button" disabled={retryingTerminalSession} onClick={retryTerminalCheck} className="rounded-xl bg-[#D4AF37] px-6 py-3 font-black text-black disabled:opacity-60">
+          {retryingTerminalSession ? 'Checking connection…' : 'Retry connection'}
+        </button>
+        {sessionMissing && <button type="button" disabled={retryingTerminalSession} onClick={startNewTerminalSetup} className="rounded-xl border border-white/20 px-6 py-3 text-sm font-bold disabled:opacity-60">Use a new activation code</button>}
+      </div>
+    </IpadShell>;
+  }
+
   // Not authenticated → show Login Screen (inside IpadShell for consistent framing)
   if (!session || isPasswordRecovery) {
-    const deviceIsUnbound = !globalThis.localStorage?.getItem('pos.terminal.credential.v1');
-    const posRouteRequested = isPosPath(globalThis.location?.pathname || '') || posEntryPath.startsWith('/pos');
-    if (!isPasswordRecovery && posRouteRequested && (posEntryPath === '/pos/setup' || deviceIsUnbound)) {
-      return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><TerminalSetupScreen onActivated={async () => { const result = await signInAnonymously(); if (result.error) return result; setPosEntryPath('/pos/login'); globalThis.history?.replaceState(null, '', '/pos/login'); await refreshSession(); return result; }} onResume={async () => { const result = await signInAnonymously(); if (result.error) return result; const terminal = await resolveTerminal(); if (!terminal.data?.ok) return { ...terminal, error: new Error(terminal.data?.code || 'TERMINAL_AUTH_NOT_BOUND') }; setTerminalContext(terminal.data); setPosEntryPath('/pos/login'); globalThis.history?.replaceState(null, '', '/pos/login'); await refreshSession(); return terminal; }} onSignOut={() => { globalThis.history?.replaceState(null, '', '/pos'); setPosStartup(true); }} /></IpadShell>;
-    }
-    if (posEntryPath === '/pos/error') {
-      return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[#0A0A0F] p-8 text-center text-white"><h1 className="text-2xl font-black text-red-300">Terminal unavailable</h1><p className="max-w-md text-sm text-gray-400">This terminal credential is invalid or revoked. Contact an administrator to activate or replace this device.</p></div></IpadShell>;
-    }
-    if (!isPasswordRecovery && posRouteRequested && !deviceIsUnbound) {
+    // Anonymous device authentication must finish before the activation form
+    // mounts; otherwise session restoration discards a code already being typed.
+    if (!isPasswordRecovery && posRouteRequested && posEntryPath !== '/pos/error') {
       return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><PosStartupScreen title="Connecting to POS terminal" /></IpadShell>;
+    }
+    if (!isPasswordRecovery && posEntryPath === '/pos/error') {
+      return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[#0A0A0F] p-8 text-center text-white"><h1 className="text-2xl font-black text-red-300">Terminal unavailable</h1><p className="max-w-md text-sm text-gray-400">A secure device session could not be started. Check the connection and try again.</p><button onClick={() => { anonymousAttempted.current = false; setPosEntryPath('/pos/setup'); globalThis.history?.replaceState(null, '', '/pos/setup'); }} className="rounded-xl bg-[#D4AF37] px-6 py-3 font-black text-black">Retry connection</button></div></IpadShell>;
     }
     return (
       <IpadShell
@@ -863,9 +960,23 @@ export default function App() {
     );
   }
 
+  if (profile?.role === 'COMPANY_ONBOARDING') {
+    return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><CompanyOnboarding stage={profile.onboardingStage} onSignOut={handleLogout} /></IpadShell>;
+  }
+
+  if (posRouteRequested && replacingTerminal) {
+    return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}>
+      <TerminalSetupScreen currentTerminal={terminalContext} onActivated={continueToStaffSignIn} onCancel={cancelTerminalSetup} />
+    </IpadShell>;
+  }
+
+  if (posRouteRequested && !adminAccount && !operatorReady && !terminalContext) {
+    return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><PosStartupScreen /></IpadShell>;
+  }
+
   if (profileError || !profile || profile.status !== 'ACTIVE' || (!adminAccount && profile.role === 'TERMINAL_SETUP')) {
     if (['TERMINAL_AUTH_NOT_BOUND','DEVICE_AUTHENTICATION_INVALID','DEVICE_REVOKED','DEVICE_NOT_ACTIVATED'].includes(terminalContext?.code)) {
-      return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><TerminalSetupScreen onActivated={async () => { const result = await resolveTerminal(); if (result.data?.ok) { const refreshed = await refetchProfile(); if (refreshed?.error || refreshed?.data?.role !== 'TERMINAL') return { ...result, error: refreshed?.error || new Error('Terminal profile could not be loaded.') }; setTerminalContext(result.data); setPosEntryPath('/pos/login'); globalThis.history?.replaceState(null, '', '/pos/login'); } return result; }} onResume={async () => { const result = await resolveTerminal(); if (result.data?.ok) { const refreshed = await refetchProfile(); if (refreshed?.error || refreshed?.data?.role !== 'TERMINAL') return { ...result, error: refreshed?.error || new Error('Terminal profile could not be loaded.') }; setTerminalContext(result.data); setPosEntryPath('/pos/login'); globalThis.history?.replaceState(null, '', '/pos/login'); } return result; }} onSignOut={handleLogout} /></IpadShell>;
+      return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><TerminalSetupScreen onActivated={continueToStaffSignIn} onResume={continueToStaffSignIn} /></IpadShell>;
     }
     if (posEntryPath.startsWith('/pos') && terminalContext?.code) {
       return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}><div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[#0A0A0F] p-8 text-center text-white"><h1 className="text-2xl font-black text-red-300">Terminal unavailable</h1><p className="max-w-md text-sm text-gray-400">This terminal credential is invalid or inactive. Contact an administrator.</p><button onClick={handleLogout} className="rounded-xl bg-[#D4AF37] px-6 py-3 font-black text-black">Return to setup</button></div></IpadShell>;
@@ -903,11 +1014,12 @@ export default function App() {
           isLoading={staffHandoff.isLoading}
           isSubmitting={staffHandoff.isSubmitting}
           error={staffHandoff.error}
+          errorCode={staffHandoff.errorCode}
           isOnline={isOnline}
-          onSelect={staffHandoff.select}
+          onSelect={(staff) => { setStaffPinSetupComplete(false); staffHandoff.select(staff); }}
           onCancel={staffHandoff.cancel}
           onRetry={staffHandoff.refresh}
-          onLogout={handleLogout}
+          onSetUpTerminal={posRouteRequested && !isOperatorMode() && terminalContext?.ok === true ? () => setTerminalSetupRequested(true) : undefined}
           onSubmit={async (pin) => {
             const result = await staffHandoff.submitPin(pin);
             if (result.ok) {
@@ -919,10 +1031,21 @@ export default function App() {
           onSetupPin={async (pin) => {
             const ok = await staffHandoff.setupPin(pin);
             if (ok) {
-              await refreshSession();
-              setOperatorReady(true);
+              setStaffPinSetupComplete(true);
+              await endOperatorSession({ alreadyEnded: true });
             }
             return ok;
+          }}
+          setupComplete={staffPinSetupComplete}
+          onSetupComplete={async () => {
+            const ended = await endOperatorSession({ handoff: true });
+            if (ended.error) return ended;
+            staffHandoff.cancel();
+            setStaffPinSetupComplete(false);
+            setOperatorReady(false);
+            setCurrentScreen('welcome');
+            globalThis.history?.replaceState(null, '', '/pos/login');
+            return ended;
           }}
           currentUserId={session.user.id}
           pinResetRequired={staffHandoff.pinResetRequired}
@@ -941,8 +1064,21 @@ export default function App() {
     );
   }
 
+  if (profile.role === 'KITCHEN' && permissionState.error) {
+    return <IpadShell isOnline={isOnline} lang={lang} setLang={setLang} enabledLanguages={enabledLanguages}>
+      <div role="alert" className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[#121212] p-8 text-center text-white">
+        <h1 className="text-2xl font-black text-[#D4AF37]">Unable to check kitchen access</h1>
+        <p className="max-w-md text-sm text-gray-400">Check the connection and retry. If the problem continues, contact a manager.</p>
+        <button type="button" disabled={permissionState.isLoading} onClick={() => void permissionState.refresh()} className="rounded-xl bg-[#D4AF37] px-6 py-3 text-sm font-black text-[#121212] disabled:opacity-50">
+          {permissionState.isLoading ? tr('loading') : tr('retry')}
+        </button>
+      </div>
+    </IpadShell>;
+  }
+
   // Authenticated → show POS App
   return (
+    <PosCurrencyContext.Provider value={displaySettings}>
     <IpadShell
       isOnline={isOnline}
       lang={lang}
@@ -951,18 +1087,21 @@ export default function App() {
       onLogout={handleLogout}
       onLock={lockTerminal}
       onSwitchStaff={adminAccount ? undefined : handleSwitchStaff}
-      onChangeTerminal={hasEffectivePermission('terminal.deactivate') ? handleChangeTerminal : undefined}
       userEmail={session?.user?.email}
       onOpenProfile={() => setIsProfileOpen(true)}
       terminalContext={terminalContext}
       staffName={profile?.name}
-      shiftStatus={activeShift?.status || 'No open shift'}
+      shiftStatus={canAccessCashShift ? activeShift?.status || 'No open shift' : 'Staff session active'}
       onCurrentShift={!adminAccount && hasEffectivePermission('cash.shift.view') ? () => setCurrentScreen('cashShift') : undefined}
     >
       {/* Screen 1: Welcome Screen */}
       {currentScreen === 'welcome' && (
         <WelcomeScreen
           onStartOrder={handleStartOrder}
+          profile={profile}
+          terminalContext={terminalContext}
+          isOnline={isOnline}
+          restaurantName={displaySettings?.restaurantInfo?.restaurantName}
           onOpenKitchen={() => setCurrentScreen('kitchen')}
           onOpenReadyToServe={() => setCurrentScreen('readyToServe')}
           onOpenReports={() => setCurrentScreen('reports')}
@@ -978,6 +1117,7 @@ export default function App() {
             setCurrentScreen('admin');
           }}
           canStartOrder={canStartOrder}
+          orderSetupIncomplete={orderSetupIncomplete}
           canAccessKitchen={canAccessKitchen}
           canAccessReadyToServe={canAccessReadyToServe}
           canAccessReports={canAccessReports}
@@ -993,7 +1133,8 @@ export default function App() {
           handleInstallPwa={handleInstallPwa}
         />
       )}
-      {currentScreen === 'cashShift' && canAccessCashShift && <CashShiftScreen onBack={() => setCurrentScreen('welcome')} canMoveCash={canMoveCash} canOpen={hasEffectivePermission('cash.shift.open')} canClose={hasEffectivePermission('cash.shift.close')} canOpenDrawer={hasEffectivePermission('cash.drawer.open')} staffName={profile?.name} terminalId={terminalContext?.terminalId} />}
+      {orderContextError && <PosMessageDialog title="Unable to complete action" message={orderContextError} error onClose={() => setOrderContextError('')} />}
+      {currentScreen === 'cashShift' && canAccessCashShift && <CashShiftScreen onBack={() => setCurrentScreen('welcome')} canMoveCash={canMoveCash} canOpen={hasEffectivePermission('cash.shift.open')} canClose={hasEffectivePermission('cash.shift.close')} canOpenDrawer={hasEffectivePermission('cash.drawer.open')} staffName={profile?.name} terminalId={terminalContext?.terminalId} terminalContext={terminalContext} />}
 
       {/* Screen 2: Menu Home Screen */}
       {currentScreen === 'menu' && (
@@ -1004,11 +1145,6 @@ export default function App() {
           setSearchQuery={setSearchQuery}
           cart={cart}
           activeOrder={activeOrder}
-          operationalContext={{
-            branchCode: terminalContext?.branchCode,
-            terminalCode: terminalContext?.terminalCode,
-            staffName: profile?.name,
-          }}
           orderHistory={orderHistory}
           operationError={orderSubmitError}
           onOpenCustomization={handleOpenCustomization}
@@ -1016,7 +1152,6 @@ export default function App() {
           diningMode={diningMode}
           selectedTable={selectedTableLabel}
           lang={lang}
-          setLang={setLang}
           onChangeTable={handleChangeTable}
           onDashboard={handleReturnToDashboard}
         />
@@ -1043,6 +1178,7 @@ export default function App() {
           activeOrder={activeOrder}
           onApplyVoucher={applyVoucher}
           onRemoveVoucher={removeVoucher}
+          canApplyVoucher={canApplyVoucher}
           lang={lang}
         />
       )}
@@ -1050,11 +1186,14 @@ export default function App() {
       {currentScreen === 'orderReview' && (
         <ReviewOrderScreen
           cart={cart}
+          activeOrder={activeOrder}
           diningMode={diningMode}
           selectedTable={selectedTableLabel}
           isAddOn={Boolean(activeOrder?.id && activeOrder.status !== 'DRAFT')}
           isSending={isSendingOrder}
           submitError={orderSubmitError}
+          takeawayPackaging={takeawayPackaging}
+          onTakeawayPackagingChange={setTakeawayPackaging}
           onEdit={() => setCurrentScreen('cartReview')}
           onConfirm={handleReviewConfirmation}
           lang={lang}
@@ -1093,6 +1232,8 @@ export default function App() {
           onBack={handleBackFromPayment}
           onPaymentSubmit={handlePayment}
           onApplyVoucher={applyVoucher}
+          onRemoveVoucher={removeVoucher}
+          canApplyVoucher={canApplyVoucher}
           lang={lang}
         />
       )}
@@ -1111,7 +1252,7 @@ export default function App() {
 
       {currentScreen === 'kitchen' && canAccessKitchen && (
         <Suspense fallback={<OperationalScreenLoader lang={lang} />}>
-          <KitchenScreen role={profile.role} onBack={() => setCurrentScreen('welcome')} lang={lang} />
+          <KitchenScreen role={profile.role} canManageKitchen={hasEffectivePermission('order.kitchen.manage')} onBack={() => setCurrentScreen('welcome')} lang={lang} />
         </Suspense>
       )}
 
@@ -1160,6 +1301,7 @@ export default function App() {
       {currentScreen === 'orderDetail' && activeOrder?.id && (
         <OrderDetailScreen
           orderId={activeOrder.id}
+          canAddItems={Boolean(pendingOrder) && canStartOrder}
           canPay={Boolean(pendingOrder) && canAccessPayments}
           onBack={() => setCurrentScreen(orderDetailBackScreen)}
           onAddItems={handleAddItems}
@@ -1205,8 +1347,8 @@ export default function App() {
         onLogout={handleLogout}
         lang={lang}
       />
-      {isLocked && <TerminalLockScreen staff={profile} onUnlock={unlockTerminal} onLogout={handleLogout} onSwitchStaff={handleSwitchStaff} />}
-      {signOutBlocked && <div role="dialog" aria-modal="true" aria-label="Active shift" className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 p-4"><section className="w-full max-w-md rounded-lg bg-white p-6 text-slate-950"><h2 className="text-xl font-bold">You currently have an active shift.</h2><div className="mt-6 flex flex-wrap justify-end gap-3"><button type="button" onClick={() => setSignOutBlocked(false)} className="rounded border border-slate-300 px-4 py-2 font-semibold">Return to POS</button>{hasEffectivePermission('cash.shift.view') && <button type="button" onClick={() => { setSignOutBlocked(false); setCurrentScreen('cashShift'); }} className="rounded bg-slate-950 px-4 py-2 font-semibold text-white">Close Shift</button>}</div></section></div>}
+      {signOutBlocked && <ActiveShiftDialog lang={lang} onDismiss={() => { setSignOutBlocked(false); setIsProfileOpen(false); }} onCloseShift={hasEffectivePermission('cash.shift.view') ? () => { setSignOutBlocked(false); setIsProfileOpen(false); setCurrentScreen('cashShift'); } : undefined} />}
     </IpadShell>
+    </PosCurrencyContext.Provider>
   );
 }

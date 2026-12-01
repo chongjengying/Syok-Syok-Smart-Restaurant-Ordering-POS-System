@@ -20,7 +20,7 @@ import { getAssignableRoles } from "../../services/admin-permission.service";
 import StaffDetailPage from './StaffDetailPage';
 import { staffPosStatus, hasStaffBranch, friendlyRole } from '../../shared/staffPresentation';
 
-const empty = { name: "", staffCode: "", email: "", phone: "", branchId: "", additionalBranches: [], role: "CASHIER", allowPosLogin: true, pinMode: "STAFF_SET", status: "ACTIVE" };
+const empty = { name: "", staffCode: "", email: "", phone: "", branchId: "", additionalBranches: [], role: "CASHIER", pinMode: "ADMIN_TEMPORARY", status: "ACTIVE" };
 
 export default function UserManagement({ canCreate = false, canEdit = false, canAssignRole = false, staffId = '', onNavigate }) {
   const state = useAdminUsers();
@@ -28,6 +28,8 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
     [creating, setCreating] = useState(false),
     [branches, setBranches] = useState([]),
     [temporaryPin, setTemporaryPin] = useState(""),
+    [pinRecipient, setPinRecipient] = useState(null),
+    [copyError, setCopyError] = useState(""),
     [copied, setCopied] = useState(false);
   const [menuUserId, setMenuUserId] = useState(""),
     [menuPosition, setMenuPosition] = useState(null),
@@ -62,13 +64,21 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
     if (result) {
       setCreating(false);
       setForm(empty);
+      setPinRecipient({ name: form.name, staff_code: form.staffCode });
+      setCopied(false);
+      setCopyError("");
       setTemporaryPin(result.temporaryPin || result.data?.temporaryPin || "");
     }
   };
   const copy = async () => {
     if (temporaryPin) {
-      await navigator.clipboard.writeText(temporaryPin);
-      setCopied(true);
+      try {
+        await navigator.clipboard.writeText(temporaryPin);
+        setCopyError("");
+        setCopied(true);
+      } catch {
+        setCopyError("Unable to copy. Read the PIN from this dialog and share it privately.");
+      }
     }
   };
   const openAccess = user => openDetail(user);
@@ -117,10 +127,10 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
   );
   const pinLabel = staffPosStatus;
   const openDetail = user => { setViewing(user); setMenuUserId(''); onNavigate?.('users', { staffId: user.id }); };
-  const resetPin = async user => { const result = await state.requirePinSetup(String(user.id)); if (result.ok) { setCopied(false); setTemporaryPin(result.temporaryPin); globalThis.dispatchEvent(new Event('admin-staff-updated')); } };
+  const resetPin = async user => { const result = await state.requirePinSetup(String(user.id)); if (result.ok) { setCopied(false); setCopyError(''); setPinRecipient({ name: user.name, staff_code: user.staff_code }); setTemporaryPin(result.temporaryPin); globalThis.dispatchEvent(new Event('admin-staff-updated')); } };
   return (
     <section className="space-y-5">
-      {viewing && <StaffDetailPage staffId={viewing.id} canEdit={canEdit} canAssignRole={canAssignRole} busy={state.busy} onBack={() => { setViewing(null); onNavigate?.('users'); }} onEdit={setEditing} onResetPin={resetPin} onDeactivate={setDeactivating} onReactivate={setReactivating} onNavigate={onNavigate} />}
+      {viewing && <StaffDetailPage key={viewing.id} staffId={viewing.id} canEdit={canEdit} canAssignRole={canAssignRole} busy={state.busy} onBack={() => { setViewing(null); onNavigate?.('users'); }} onEdit={setEditing} onResetPin={resetPin} onDeactivate={setDeactivating} onReactivate={setReactivating} onNavigate={onNavigate} />}
       {viewing && state.error && <p role="alert" className="text-sm text-red-700">{state.error}</p>}
       {!viewing && <>
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -298,13 +308,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
                           onClick={async () => {
                             setMenuUserId("");
                             setMenuPosition(null);
-                            const result = await state.requirePinSetup(
-                              String(user.id),
-                            );
-                            if (result.ok) {
-                              setCopied(false);
-                              setTemporaryPin(result.temporaryPin);
-                            }
+                            await resetPin(user);
                           }}
                           className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-bold hover:bg-amber-50 disabled:opacity-50"
                         >
@@ -376,11 +380,12 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </button>
             </div>
             <div className="space-y-7 px-6 py-6 sm:px-8">
+              {state.error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{state.error}</p>}
               <fieldset>
                 <legend className="text-sm font-black text-slate-950">1. Staff Information</legend>
                 <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                  <label className="text-xs font-bold uppercase tracking-wide text-slate-600">Employee ID *<input required value={form.staffCode} onChange={(event) => setForm({ ...form, staffCode: event.target.value.toUpperCase() })} placeholder="EMP001" className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label>
-                  <label className="text-xs font-bold uppercase tracking-wide text-slate-600">Full Name *<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Jason Tan" className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label>
+                  <label className="text-xs font-bold uppercase tracking-wide text-slate-600">Employee ID *<input required minLength={2} maxLength={50} pattern="[A-Za-z0-9_-]{2,50}" title="Use 2–50 letters, numbers, hyphens or underscores." value={form.staffCode} onChange={(event) => setForm({ ...form, staffCode: event.target.value.toUpperCase() })} placeholder="EMP001" className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label>
+                  <label className="text-xs font-bold uppercase tracking-wide text-slate-600">Full Name *<input required minLength={2} maxLength={150} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Jason Tan" className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label>
                   <label className="text-xs font-bold uppercase tracking-wide text-slate-600">Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="jason@company.com" className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label>
                   <label className="text-xs font-bold uppercase tracking-wide text-slate-600">Phone<input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+60 12 345 6789" className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label>
                 </div>
@@ -396,9 +401,8 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               <fieldset className="border-t border-slate-200 pt-6">
                 <legend className="text-sm font-black text-slate-950">3. POS Access</legend>
                 <div className="mt-3 space-y-4">
-                  <label className="flex items-center justify-between rounded-lg border border-slate-200 p-3 text-sm font-bold text-slate-800">Allow POS Login<input type="checkbox" checked={form.allowPosLogin} onChange={(event) => setForm({ ...form, allowPosLogin: event.target.checked })} className="h-5 w-5 accent-slate-900" /></label>
                   <div><p className="text-xs font-bold uppercase tracking-wide text-slate-600">Terminal Access</p><label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="radio" checked readOnly className="accent-slate-900" />All eligible terminals in assigned branches</label><p className="ml-6 mt-1 text-xs text-slate-500">Specific terminal restrictions can be configured after staff creation.</p></div>
-                  <div><p className="text-xs font-bold uppercase tracking-wide text-slate-600">POS PIN</p><label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="radio" checked={form.pinMode === "STAFF_SET"} onChange={() => setForm({ ...form, pinMode: "STAFF_SET" })} className="accent-slate-900" />Require staff to set PIN</label><label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="radio" checked={form.pinMode === "ADMIN_TEMPORARY"} onChange={() => setForm({ ...form, pinMode: "ADMIN_TEMPORARY" })} className="accent-slate-900" />Admin creates temporary PIN</label></div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-amber-900">First-time POS PIN</p><p className="mt-2 text-sm text-amber-900">A temporary PIN will be shown once after creation. Give it privately to the staff member; they must replace it with their own PIN at the terminal.</p></div>
                   <label className="block text-xs font-bold uppercase tracking-wide text-slate-600">Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label>
                 </div>
               </fieldset>
@@ -512,7 +516,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
       )}
       {deactivating && (
         <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="temporary-pin-title" className="w-full max-w-md rounded-2xl bg-white p-6">
             <div className="flex items-start justify-between">
               <div>
                 <p className="text-xs font-black uppercase tracking-wider text-red-600">
@@ -603,11 +607,11 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
           <div className="w-full max-w-md rounded-2xl bg-white p-6">
             <div className="flex items-center gap-2 text-emerald-700">
               <Check size={18} />
-              <h2 className="text-xl font-black">PIN reset successfully</h2>
+              <h2 id="temporary-pin-title" className="text-xl font-black">Temporary PIN ready</h2>
             </div>
+            <p className="mt-3 rounded-xl bg-slate-100 p-3 text-sm text-slate-800">For <strong>{pinRecipient?.name || 'staff member'}</strong>{pinRecipient?.staff_code ? ` · ${pinRecipient.staff_code}` : ''}</p>
             <p className="mt-3 text-sm font-semibold text-slate-700">
-              Staff PIN reset. The temporary PIN is shown in this confirmation
-              dialog.
+              This temporary PIN is shown only in this confirmation dialog.
             </p>
             <p className="mt-2 text-sm text-slate-600">
               Give this one-time PIN to the staff member. They must set a
@@ -626,6 +630,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
+            {copyError && <p role="alert" className="mt-2 text-sm text-red-700">{copyError}</p>}
             <p className="mt-4 text-xs font-semibold text-slate-500">
               For security, this PIN will only be shown once.
             </p>
@@ -633,6 +638,8 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               type="button"
               onClick={() => {
                 setTemporaryPin("");
+                setPinRecipient(null);
+                setCopyError("");
                 setCopied(false);
               }}
               className="mt-5 w-full rounded-xl bg-slate-950 p-3 font-black text-white"

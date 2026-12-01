@@ -3,16 +3,21 @@ import { ArrowLeft, CheckCircle2, Loader2, Printer, ReceiptText, X } from 'lucid
 import { useOrder } from '../hooks/useOrder';
 import { usePaymentCapabilities } from '../hooks/usePaymentCapabilities';
 import { usePaymentSummary } from '../hooks/usePaymentSummary';
+import { usePosDisplaySettings } from '../hooks/usePosDisplaySettings';
 import { createEqualOrderSplit, getOrderBills } from '../services/order.service';
 import { processSplitPayment } from '../services/payment.service';
 import { getUserErrorMessage } from '../shared/errorMessages';
-import { formatMoney } from '../services/money.service';
+import { usePosMoney } from '../hooks/usePosMoney';
 import { formatCents, parseMoneyToCents, selectedItemTotalCents, splitCentsEqually } from '../services/split-payment.service';
 import { translate } from '../utils/i18n';
+import { printReceipt } from '../utils/printReceipt';
+import { ReceiptLine, ReceiptPaper } from './ThermalReceipt';
 
 export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }) {
   const tr = useCallback((key, variables) => translate(lang, key, variables), [lang]);
   const { order, isLoading: loadingOrder, error: orderError } = useOrder(orderId, Boolean(orderId));
+  const { money: formatMoney, currencyLabel } = usePosMoney(order?.currencyCode);
+  const displaySettings = usePosDisplaySettings(true, true);
   const { methods: capabilities, isLoading: loadingMethods } = usePaymentCapabilities();
   const paymentRefreshKey = `${order?.paymentStatus || ''}:${order?.payments?.length || 0}`;
   const { summary, isLoading: loadingSummary, error: summaryError, refetch: refetchSummary } = usePaymentSummary(orderId, Boolean(orderId), paymentRefreshKey);
@@ -38,6 +43,7 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
       getOrderBills(orderId),
     ]);
     if (!billsResult.error) setBills(billsResult.data || []);
+    return billsResult;
   }, [orderId, refetchSummary]);
 
   useEffect(() => { void getOrderBills(orderId).then((result) => { if (!result.error) setBills(result.data || []); }); }, [orderId, paymentRefreshKey]);
@@ -86,12 +92,22 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
   const createEqualSplit = async () => {
     if (paidCents > 0 || bills.length > 0 || busy) return;
     setBusy(true); setError('');
+    let failure;
     try {
       const result = await createEqualOrderSplit(orderId, equalCount);
-      if (result.error) setError(getUserErrorMessage(result.error, tr('splitCreateFailed')));
-      else await loadPaymentState();
+      failure = result.error;
     } catch (requestError) {
-      setError(getUserErrorMessage(requestError, tr('splitCreateFailed')));
+      failure = requestError;
+    }
+    try {
+      // A lost response may follow a committed split. Recover the persisted
+      // shares before offering a retry; the backend row lock prevents duplicates.
+      const persisted = await loadPaymentState();
+      if (persisted.error || !persisted.data?.length) {
+        setError(getUserErrorMessage(failure || persisted.error, tr('splitCreateFailed')));
+      }
+    } catch (readError) {
+      setError(getUserErrorMessage(failure || readError, tr('splitCreateFailed')));
     } finally {
       setBusy(false);
     }
@@ -188,12 +204,12 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#F5F6F8] text-[#121212]">
-      <header className="flex h-16 items-center justify-between bg-[#121212] px-6 text-white">
-        <button onClick={onBack} disabled={busy} className="flex items-center gap-2 font-bold"><ArrowLeft /> {tr('order')}</button>
+      <header className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 bg-[#121212] px-3 pb-2 text-white sm:flex sm:h-16 sm:justify-between sm:px-6 sm:pb-0">
+        <button onClick={onBack} disabled={busy} className="flex min-h-11 items-center gap-2 font-bold"><ArrowLeft /> {tr('order')}</button>
         <h1 className="font-black">{tr('splitBill')}</h1>
-        <strong>{order.orderNumber}</strong>
+        <strong className="col-span-full [overflow-wrap:anywhere] text-sm text-gray-300 sm:text-base sm:text-white">{order.orderNumber}</strong>
       </header>
-      <main className="flex-1 overflow-y-auto p-5">
+      <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
         <div className="mx-auto max-w-6xl space-y-5">
           <section className="grid gap-3 rounded-3xl bg-[#121212] p-5 text-white sm:grid-cols-3">
             <div><p className="text-xs text-gray-400">{tr('orderTotal')}</p><strong className="text-2xl">{formatMoney(summary.orderTotal)}</strong></div>
@@ -203,7 +219,7 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
 
           {summary.paymentStatus !== 'PAID' && (
             <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr]">
-              <section className="rounded-3xl bg-white p-6 shadow-sm">
+              <section className="min-w-0 rounded-3xl bg-white p-4 shadow-sm sm:p-6">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {['FULL', 'EQUAL', 'AMOUNT', 'ITEM'].map((entry) => (
                     <button key={entry} disabled={bills.length > 0 && entry !== 'EQUAL'} onClick={() => selectMode(entry)} className={`rounded-xl border-2 p-3 text-sm font-black disabled:opacity-35 ${mode === entry ? 'border-[#D4AF37] bg-[#121212] text-white' : 'border-gray-200'}`}>
@@ -213,7 +229,7 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
                 </div>
 
                 {mode === 'FULL' && <p className="mt-6 rounded-xl bg-gray-50 p-4">{tr('payFullRemaining')} <strong className="float-right">{formatMoney(summary.remainingAmount)}</strong></p>}
-                {mode === 'AMOUNT' && <label className="mt-6 block text-sm font-bold">{tr('paymentAmount')}<div className="mt-2 flex rounded-xl border px-3"><span className="py-3">RM</span><input value={amountInput} onChange={(event) => { setAmountInput(event.target.value); resetRequest(); }} inputMode="decimal" className="w-full p-3 outline-none" placeholder="0.00" /></div></label>}
+                {mode === 'AMOUNT' && <label className="mt-6 block text-sm font-bold">{tr('paymentAmount')}<div className="mt-2 flex rounded-xl border px-3"><span className="py-3">{currencyLabel}</span><input value={amountInput} onChange={(event) => { setAmountInput(event.target.value); resetRequest(); }} inputMode="decimal" className="w-full p-3 outline-none" placeholder="0.00" /></div></label>}
 
                 {mode === 'EQUAL' && bills.length === 0 && (
                   <div className="mt-6 space-y-4">
@@ -243,7 +259,7 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
               <section className="rounded-3xl bg-white p-6 shadow-sm">
                 <h2 className="font-black">{tr('choosePayment')}</h2>
                 {loadingMethods ? <Loader2 className="mt-5 animate-spin" /> : <div className="mt-4 grid grid-cols-2 gap-2">{capabilities.map((capability) => <button key={capability.method} disabled={!capability.available || busy} onClick={() => { setSelectedMethod(capability.method); resetRequest(); }} className={`rounded-xl border-2 p-3 text-sm font-black disabled:opacity-35 ${selectedMethod === capability.method ? 'border-[#D4AF37] bg-[#121212] text-white' : 'border-gray-200'}`}>{capability.method}{!capability.available && <span className="block text-[9px] text-red-500">{tr('paymentMethodUnavailable')}</span>}</button>)}</div>}
-                {selectedMethod === 'CASH' && <label className="mt-5 block text-sm font-bold">{tr('cashReceived')}<div className="mt-2 flex rounded-xl border px-3"><span className="py-3">RM</span><input value={receivedInput} onChange={(event) => { setReceivedInput(event.target.value); resetRequest(); }} inputMode="decimal" className="w-full p-3 outline-none" placeholder={tr('exactAmountDefault')} /></div></label>}
+                {selectedMethod === 'CASH' && <label className="mt-5 block text-sm font-bold">{tr('cashReceived')}<div className="mt-2 flex rounded-xl border px-3"><span className="py-3">{currencyLabel}</span><input value={receivedInput} onChange={(event) => { setReceivedInput(event.target.value); resetRequest(); }} inputMode="decimal" className="w-full p-3 outline-none" placeholder={tr('exactAmountDefault')} /></div></label>}
                 {['QR', 'EWALLET'].includes(selectedMethod) && <div className="mt-5 space-y-3"><label className="block text-sm font-bold">Provider<select value={providerId} onChange={(event) => { setProviderId(event.target.value); resetRequest(); }} className="mt-2 w-full rounded-xl border bg-white p-3"><option value="">Select provider</option>{selectedProviders.map((provider) => <option key={provider.providerId} value={provider.providerId}>{provider.displayName}</option>)}</select></label><label className="block text-sm font-bold">Reference <span className="font-normal">(optional)</span><input value={paymentReference} onChange={(event) => { setPaymentReference(event.target.value); resetRequest(); }} maxLength={150} className="mt-2 w-full rounded-xl border p-3 font-normal" /></label></div>}
                 <button disabled={busy || !selectedMethod} onClick={prepareConfirmation} className="mt-6 w-full rounded-xl bg-emerald-500 p-4 font-black disabled:bg-gray-300">{tr('reviewPayment')}</button>
                 {error && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -263,10 +279,10 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
 
       {confirmation && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
-          <section className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+          <section className="max-h-full w-full max-w-lg overflow-y-auto overscroll-contain rounded-3xl bg-white p-4 shadow-2xl sm:p-6">
             <h2 className="text-xl font-black">{tr('confirmPayment')}</h2>
             <div className="mt-5 space-y-3 text-sm">
-              <div className="flex justify-between"><span>{tr('order')}</span><strong>{order.orderNumber}</strong></div>
+              <div className="flex justify-between gap-3"><span>{tr('order')}</span><strong className="text-right [overflow-wrap:anywhere]">{order.orderNumber}</strong></div>
               <div className="flex justify-between"><span>{tr('splitType')}</span><strong>{confirmation.splitType}</strong></div>
               <div className="flex justify-between"><span>{tr('paymentMethod')}</span><strong>{confirmation.providerName || confirmation.paymentMethod}</strong></div>
               <div className="flex justify-between text-lg"><span>{tr('amount')}</span><strong>{formatMoney(confirmation.amount)}</strong></div>
@@ -282,23 +298,28 @@ export default function SplitBillScreen({ orderId, onBack, onDone, lang = 'en' }
 
       {receiptPayment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
-          <section className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="no-print flex items-center justify-between"><h2 className="text-xl font-black">{tr('paymentReceipt')}</h2><button onClick={() => setReceiptPayment(null)} aria-label={tr('close')}><X /></button></div>
-            <div id="printable-receipt" className="mt-5 space-y-3 border-y border-dashed py-5 text-sm">
-              <div className="flex justify-between"><span>{tr('order')}</span><strong>{summary.orderNumber}</strong></div>
-              <div className="flex justify-between"><span>{tr('paymentNumber')}</span><strong>{receiptPayment.paymentNumber}</strong></div>
-              <div className="flex justify-between"><span>{tr('paymentMethod')}</span><strong>{receiptPayment.paymentMethod}</strong></div>
-              {receiptPayment.providerName && <div className="flex justify-between"><span>Provider</span><strong>{receiptPayment.providerName}</strong></div>}
-              <div className="flex justify-between"><span>{tr('splitType')}</span><strong>{receiptPayment.splitType}</strong></div>
-              <div className="flex justify-between"><span>{tr('cashier')}</span><strong>{receiptPayment.cashier || '-'}</strong></div>
-              <div className="flex justify-between"><span>{tr('dateTime')}</span><strong>{new Date(receiptPayment.paidAt).toLocaleString()}</strong></div>
-              <div className="flex justify-between text-lg"><span>{tr('amount')}</span><strong>{formatMoney(receiptPayment.amount)}</strong></div>
-              {receiptPayment.paymentMethod === 'CASH' && <><div className="flex justify-between"><span>{tr('received')}</span><strong>{formatMoney(receiptPayment.receivedAmount)}</strong></div><div className="flex justify-between"><span>{tr('change')}</span><strong>{formatMoney(receiptPayment.changeAmount)}</strong></div></>}
-              <div className="flex justify-between"><span>{tr('orderTotal')}</span><strong>{formatMoney(summary.orderTotal)}</strong></div>
-              <div className="flex justify-between"><span>{tr('totalPaid')}</span><strong>{formatMoney(receiptPayment.paidTotalAfter)}</strong></div>
-              <div className="flex justify-between"><span>{tr('remainingBalance')}</span><strong>{formatMoney(receiptPayment.remainingAfter)}</strong></div>
-            </div>
-            <button onClick={() => window.print()} className="no-print mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#121212] p-3 font-black text-[#D4AF37]"><Printer className="h-4 w-4" /> {tr('printReceipt')}</button>
+          <section className="max-h-full w-full max-w-md overflow-y-auto overscroll-contain rounded-3xl bg-white p-4 shadow-2xl sm:p-6">
+            <div className="no-print flex items-center justify-between"><h2 className="text-xl font-black">{tr('paymentReceipt')}</h2><button onClick={() => setReceiptPayment(null)} aria-label={tr('close')} className="grid h-11 w-11 shrink-0 place-items-center"><X /></button></div>
+            <ReceiptPaper id="printable-receipt" settings={displaySettings} title={tr('paymentReceipt')} timestamp={receiptPayment.paidAt} lang={lang}>
+              <div className="thermal-receipt-section">
+                {displaySettings?.receiptConfig?.showOrderNumber !== false && <ReceiptLine label={tr('order')}>{summary.orderNumber}</ReceiptLine>}
+                <ReceiptLine label={tr('paymentNumber')}>{receiptPayment.paymentNumber}</ReceiptLine>
+                {displaySettings?.receiptConfig?.showPaymentMethod !== false && <ReceiptLine label={tr('paymentMethod')}>{receiptPayment.providerName || receiptPayment.paymentMethod}</ReceiptLine>}
+                <ReceiptLine label={tr('splitType')}>{receiptPayment.splitType}</ReceiptLine>
+                {displaySettings?.receiptConfig?.showStaffName !== false && receiptPayment.cashier && <ReceiptLine label={tr('cashier')}>{receiptPayment.cashier}</ReceiptLine>}
+              </div>
+              <div className="thermal-receipt-section">
+                <ReceiptLine label={tr('orderTotal')}>{formatMoney(summary.orderTotal)}</ReceiptLine>
+                <ReceiptLine label={tr('totalPaid')}>{formatMoney(receiptPayment.paidTotalAfter)}</ReceiptLine>
+                <ReceiptLine label={tr('remainingBalance')}>{formatMoney(receiptPayment.remainingAfter)}</ReceiptLine>
+                <ReceiptLine label={tr('amount')} emphasized>{formatMoney(receiptPayment.amount)}</ReceiptLine>
+                {receiptPayment.paymentMethod === 'CASH' && <>
+                  <ReceiptLine label={tr('received')}>{formatMoney(receiptPayment.receivedAmount)}</ReceiptLine>
+                  <ReceiptLine label={tr('change')}>{formatMoney(receiptPayment.changeAmount)}</ReceiptLine>
+                </>}
+              </div>
+            </ReceiptPaper>
+            <button onClick={() => printReceipt(document.getElementById('printable-receipt'), { copies: displaySettings?.receiptConfig?.copies, paperWidth: displaySettings?.receiptConfig?.paperSize })} className="no-print mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#121212] p-3 font-black text-[#D4AF37]"><Printer className="h-4 w-4" /> {tr('printReceipt')}</button>
           </section>
         </div>
       )}
