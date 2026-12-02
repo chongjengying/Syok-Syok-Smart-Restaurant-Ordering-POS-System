@@ -32,3 +32,17 @@ Deployment outcome, Worker version ID, build metadata and post-deployment checks
 ## Remaining
 
 **PARTIALLY VERIFIED**: Order Management remains incomplete because branch filtering and interactive sorting are absent. **NOT VERIFIED**: authenticated staging order reads/voids, RLS, durable audit effects and payment/concurrency workflows. No dedicated staging test credentials were supplied; publication does not establish those checks. Existing ExcelJS eval/bundle-size warnings remain.
+
+## Deployment outcome
+
+**VERIFIED PASS** — Published application commit `8f759e0760035ee611cacbcedfb2a2df598fc9ef` to GitHub branch `release/admin-orders-0.11.1` and Cloudflare staging. Worker version `2c666a0c-413b-4499-b4b4-aea2c0973374` serves 100% of traffic. The preceding Worker version is `c61f0674-b8e1-49ce-8f28-cf247fb3c0b4`.
+
+Build ID: `staging-0.11.1-8f759e076003`. Build time: `2026-12-01T23:58:09Z` (2 December 2026, 07:58:09 Malaysia time). VITE_APP_VERSION was explicitly set to 0.11.1; package and lockfile versions agree.
+
+**VERIFIED PASS** — Supabase staging release metadata APP_ENV, APP_VERSION, GIT_COMMIT_SHA, BUILD_ID and BUILD_TIMESTAMP was updated and read back by digest. The CLI lists secret digests under its `value` field; the verification parser was corrected accordingly. No database migrations, seed records, role changes or function source updates were deployed. The unrelated local 20261201 migrations remain outside this release.
+
+**VERIFIED PASS** — The local staging build and Wrangler dry run passed. Live checks compared six application HTML routes and all 35 versioned assets byte-for-byte with the release artifact. Preview routes and a missing asset returned 404. Live Chromium displayed POS 0.11.1 and sign-in controls with zero page errors; the repeat check completed in 569ms. The frontend connection indicator displayed Connected.
+
+The first live browser smoke timed out waiting five seconds for the email field. A diagnostic check displayed the complete form with no page errors or failed requests; the repeat with a 20-second limit passed. No authenticated staging regression is claimed.
+
+Local evidence is retained in the isolated release checkout `/private/tmp/pos-admin-orders-0.11.1/test-results/release-0.11.1/`: `orders.json`, `migrations-before.json`, `metadata.json`, `supabase-metadata.json`, `deployment.json`, `live-verification.json` and `live-admin-sign-in.png`. These artifacts contain no login credentials and remain excluded from Git.
