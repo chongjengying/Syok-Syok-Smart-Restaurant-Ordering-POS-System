@@ -65,7 +65,8 @@ Deno.serve(async request => {
   rateBuckets.set(rateKey,bucket);
   if(bucket.posts>10||bucket.gets>30)return jsonResponse(429,{error:'Health endpoint rate limit exceeded.',code:'RATE_LIMITED',retryAfterSeconds:60,correlationId});
   const {data:profile}=await caller.from('profiles').select('status').eq('id',authResult.data.user.id).single();
-  if(!profile||profile.status!=='ACTIVE') return jsonResponse(403,{error:'An active staff profile is required.',code:'INSUFFICIENT_PERMISSION',correlationId});
+  const {data:staffSession}=profile?.status==='ACTIVE'?{data:null}:await caller.rpc('current_terminal_staff_session');
+  if(profile?.status!=='ACTIVE'&&(!staffSession?.id||staffSession.status!=='ACTIVE')) return jsonResponse(403,{error:'An active staff profile or terminal staff session is required.',code:'INSUFFICIENT_PERMISSION',correlationId});
 
   if(request.method==='POST') {
     let body:unknown;
@@ -88,7 +89,8 @@ Deno.serve(async request => {
 
   const {data:allowed}=await caller.rpc('has_pos_permission',{p_permission:'system.health.view'});
   if(!allowed) return jsonResponse(403,{error:'System health permission is required.',code:'INSUFFICIENT_PERMISSION',correlationId});
-  if(cached&&cached.userId===authResult.data.user.id&&Date.now()-cached.at<CACHE_MS) return jsonResponse(200,{data:{...cached.data,correlationId,cached:true}});
+  const forceRefresh=new URL(request.url).searchParams.get('refresh')==='true';
+  if(!forceRefresh&&cached&&cached.userId===authResult.data.user.id&&Date.now()-cached.at<CACHE_MS) return jsonResponse(200,{data:{...cached.data,correlationId,cached:true}});
 
   const checkedAt=new Date().toISOString();
   const [coreChecks,edgeChecks]=await Promise.all([
@@ -118,7 +120,7 @@ Deno.serve(async request => {
   const latestFailure=infrastructureErrors[0]?.occurred_at;
   const apiCheck:Check={component:'api',label:'API Reliability (24h)',status:!metricsOk||total===0?'UNKNOWN':failureRate>=0.05?'CRITICAL':failureRate>=0.01?'WARNING':'HEALTHY',critical:false,message:!metricsOk?'API telemetry could not be loaded.':total===0?'No telemetry has been received in the last 24 hours.':`${failed} infrastructure failures across ${total} observed requests in the last 24 hours (${(failureRate*100).toFixed(2)}%).${affectedServices?` Affected services: ${affectedServices}.`:''}${latestFailure?` Latest recorded failure: ${cleanText(latestFailure,40)}.`:''} Historical failures remain counted after recovery; live function checks are shown separately.`,lastCheckedAt:checkedAt,metadata:{failureRate,windowHours:24,affectedServices,latestFailure:latestFailure||null}};
   const payment=(metrics.payment||{}) as Record<string,unknown>;
-  const paymentCheck:Check={component:'payment',label:'Payment Gateway',status:'UNKNOWN',operationalStatus:'NOT_CONFIGURED',critical:false,message:'No external payment gateway is configured; cash and manual QR remain available.',lastCheckedAt:checkedAt,metadata:{provider:'UNCONFIGURED',mode:'MANUAL',lastSuccessfulTransaction:String(payment.lastSuccessfulTransaction||''),lastFailedTransaction:String(payment.lastFailedTransaction||'')}};
+  const paymentCheck:Check={component:'payment',label:'Payment Gateway',status:'UNKNOWN',operationalStatus:'NOT_CONFIGURED',critical:false,message:'Trusted non-cash payment confirmation is unavailable; cash remains available.',lastCheckedAt:checkedAt,metadata:{provider:'UNCONFIGURED',mode:'MANUAL',lastSuccessfulTransaction:String(payment.lastSuccessfulTransaction||''),lastFailedTransaction:String(payment.lastFailedTransaction||'')}};
   const devices=Array.isArray(metrics.devices)?metrics.devices as Record<string,unknown>[]:[];
   const deviceChecks:Check[]=['RECEIPT_PRINTER','KITCHEN_PRINTER'].map(type=>{const device=devices.find(d=>d.device_type===type);if(!device)return {component:type.toLowerCase(),label:type==='RECEIPT_PRINTER'?'Receipt Printer':'Kitchen Printer',status:'UNKNOWN',operationalStatus:'NOT_CONFIGURED',critical:false,message:'No authoritative device heartbeat is configured.',lastCheckedAt:checkedAt};const age=(Date.now()-new Date(String(device.last_seen_at)).getTime())/1000;const status:Status=age<=KDS_ONLINE_SECONDS?'HEALTHY':age<=KDS_WARNING_SECONDS?'WARNING':'CRITICAL';return {component:type.toLowerCase(),label:String(device.display_name),status,operationalStatus:status==='HEALTHY'?'CONNECTED':status==='WARNING'?'DISCONNECTED':'OFFLINE',critical:false,message:`Last device heartbeat was ${Math.round(age)} seconds ago.`,lastCheckedAt:checkedAt,lastSuccessfulAt:String(device.last_success_at||device.last_seen_at),metadata:{pendingJobs:Number(device.pending_jobs||0),failedJobs:Number(device.failed_jobs||0)}};});
   const kdsDevices=devices.filter(d=>d.device_type==='KDS');

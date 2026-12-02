@@ -17,8 +17,13 @@ function friendly(error) {
     VOUCHER_MINIMUM_SPEND: 'The order does not meet this voucher’s minimum spend.',
     VOUCHER_ORDER_TYPE: 'This voucher cannot be used for this order type.',
     VOUCHER_USAGE_LIMIT: 'This voucher has reached its usage limit.',
-    VOUCHER_STACKING_CONFLICT: 'This voucher cannot be combined with the current promotion.',
+    VOUCHER_ROLE_FORBIDDEN: 'Your staff role cannot redeem this voucher.',
+    VOUCHER_APPROVAL_REQUIRED: 'This voucher requires manager approval, which is not available yet.',
+    VOUCHER_TIME_NOT_ALLOWED: 'This voucher is not available at this time.',
+    VOUCHER_DAY_NOT_ALLOWED: 'This voucher is not available today.',
+    VOUCHER_STACKING_CONFLICT: 'This voucher cannot be combined with the current promotion or manual discount.',
     VOUCHER_NO_ELIGIBLE_ITEMS: 'This voucher has no eligible items in this order.',
+    VOUCHER_BRANCH: 'This voucher does not apply to this outlet.',
     ORDER_NOT_EDITABLE: 'This order has already been paid or completed and cannot be changed.',
     INSUFFICIENT_PERMISSION: 'You do not have permission to apply vouchers.',
   };
@@ -30,8 +35,8 @@ export async function applyVoucherToOrder(orderId, code) {
     p_order_id: orderId,
     p_code: String(code || '').trim().toUpperCase(),
   });
-  if (error) return { data: null, error: new Error(friendly(error)) };
-  if (data?.ok === false) return { data: null, error: new Error(friendly({ message: data.code })) };
+  if (error) return { data: null, error: Object.assign(new Error(friendly(error)), { code: error.code }) };
+  if (data?.ok === false) return { data: null, error: Object.assign(new Error(friendly({ message: data.code })), { code: data.code }) };
   return { data, error: null };
 }
 

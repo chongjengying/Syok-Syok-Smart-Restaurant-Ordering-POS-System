@@ -3,9 +3,10 @@ import { ArrowLeft, Clock, Loader2, ReceiptText, RefreshCw, UtensilsCrossed } fr
 import { useUnpaidOrders } from '../hooks/useUnpaidOrders';
 import { getUserErrorMessage } from '../shared/errorMessages';
 import { translate } from '../utils/i18n';
-import { formatMoney } from '../services/money.service';
+import { usePosMoney } from '../hooks/usePosMoney';
 
 export default function UnpaidOrdersScreen({ onBack, onOpenOrder, lang = 'en' }) {
+  const { money: formatMoney } = usePosMoney();
   const tr = (key, variables) => translate(lang, key, variables);
   const { orders, isLoading, error, refresh, page, setPage, pageSize, total } = useUnpaidOrders(true);
   const [openError, setOpenError] = useState('');

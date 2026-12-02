@@ -19,7 +19,7 @@ function enrichRows(reportId, input) {
       row.sales_contribution ??= grossTotal ? Number(row.net_sales || 0) / grossTotal * 100 : 0;
       row.order_count ??= 0;
       row.discount ??= 0;
-      row.sales_percentage ??= grossTotal ? Number(row.net_sales || row.gross_sales || 0) / grossTotal * 100 : 0;
+      row.sales_percentage ??= grossTotal ? Number(row.net_sales ?? row.gross_sales ?? 0) / grossTotal * 100 : 0;
     });
   }
   return rows;

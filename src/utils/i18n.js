@@ -44,7 +44,7 @@ export const translations = {
     myOrder: "MY ORDER",
     subtotal: "Subtotal",
     sst: "SST (6%)",
-    serviceCharge: "Service Charge (10%)",
+    serviceCharge: "Service Charge",
     total: "TOTAL",
     checkout: "CHECKOUT",
     emptyCart: "Your cart is empty",
@@ -134,7 +134,7 @@ export const translations = {
     myOrder: "我的已选",
     subtotal: "小计",
     sst: "SST 服务税 (6%)",
-    serviceCharge: "服务费 (10%)",
+    serviceCharge: "服务费",
     total: "总计",
     checkout: "去结算",
     emptyCart: "购物车空空如也",
@@ -224,7 +224,7 @@ export const translations = {
     myOrder: "PESANAN SAYA",
     subtotal: "Jumlah Kecil",
     sst: "SST (6%)",
-    serviceCharge: "Caj Perkhidmatan (10%)",
+    serviceCharge: "Caj Perkhidmatan",
     total: "JUMLAH KESELURUHAN",
     checkout: "BAYAR SEKARANG",
     emptyCart: "Troli anda kosong",
@@ -374,6 +374,7 @@ for (const language of Object.keys(operationalCopy)) {
 }
 
 Object.assign(translations.en, {
+  verifyEmailTitle: 'Step 1 — Verify email', verifyEmailSubtitle: 'Confirm your email to continue securely', verifyEmailRequired: 'Check your email', verifyEmailInstructions: 'Check for a confirmation link or request another email. If your email is already verified, continue to sign in.', verificationResent: 'If the address is eligible, a confirmation email has been sent.', continueToSignIn: 'Continue to sign in', useAnotherEmail: 'Use another email address',
   registerTab: 'REGISTER', loginRequired: 'Please enter both email and password.', nameRequired: 'Please enter your name.', passwordLength: 'Password must be at least 8 characters long.', accountCreated: 'Registration successful. Check your email to confirm the account, then wait for administrator activation.', unexpectedRetry: 'An unexpected error occurred. Please try again.',
   emailRequired: 'Please enter your email address.', confirmPassword: 'Confirm Password', passwordMismatch: 'Passwords do not match.', forgotPassword: 'Forgot password?', forgotPasswordTitle: 'Reset Your Password', forgotPasswordSubtitle: 'We will email you a secure reset link', sendResetLink: 'SEND RESET LINK', passwordResetSent: 'If an account exists for this email, a reset link has been sent.', backToSignIn: 'Back to sign in', resendConfirmation: 'Resend confirmation email', confirmationResent: 'Confirmation email sent. Please check your inbox.', resetPasswordTitle: 'Choose a New Password', resetPasswordSubtitle: 'Enter and confirm your new password', updatePassword: 'UPDATE PASSWORD', passwordUpdated: 'Password updated successfully.', sending: 'Sending…',
   staffPendingActivation: 'Registration successful. Your email account is valid, but POS access is awaiting administrator activation.', staffAccessDisabled: 'This staff account is {status}. Contact an administrator for assistance.',
@@ -386,6 +387,7 @@ Object.assign(translations.en, {
   editOrder: 'Edit Order', specialNote: 'Special Note', noSpecialNote: 'No special note',
 });
 Object.assign(translations.zh, {
+  verifyEmailTitle: '第 1 步 — 验证邮箱', verifyEmailSubtitle: '验证邮箱后即可安全继续', verifyEmailRequired: '请检查邮箱', verifyEmailInstructions: '请查收确认链接或请求重新发送邮件。如果邮箱已验证，请继续登录。', verificationResent: '如果该邮箱符合条件，确认邮件已发送。', continueToSignIn: '继续登录', useAnotherEmail: '使用其他邮箱',
   registerTab: '注册', loginRequired: '请输入电子邮件和密码。', nameRequired: '请输入姓名。', passwordLength: '密码必须至少为 8 个字符。', accountCreated: '注册成功。请检查电子邮件并确认账户，然后等待管理员启用。', unexpectedRetry: '发生意外错误，请重试。',
   emailRequired: '请输入电子邮件。', confirmPassword: '确认密码', passwordMismatch: '两次输入的密码不一致。', forgotPassword: '忘记密码？', forgotPasswordTitle: '重置密码', forgotPasswordSubtitle: '我们会发送安全的重置链接到您的邮箱', sendResetLink: '发送重置链接', passwordResetSent: '如果该邮箱存在账户，重置链接已发送。', backToSignIn: '返回登录', resendConfirmation: '重新发送确认邮件', confirmationResent: '确认邮件已发送，请检查收件箱。', resetPasswordTitle: '设置新密码', resetPasswordSubtitle: '输入并确认新密码', updatePassword: '更新密码', passwordUpdated: '密码更新成功。', sending: '发送中…',
   staffPendingActivation: '注册成功。您的邮箱账户有效，但 POS 访问权限仍待管理员启用。', staffAccessDisabled: '此员工账户状态为 {status}。请联系管理员。',
@@ -398,6 +400,7 @@ Object.assign(translations.zh, {
   editOrder: '修改订单', specialNote: '特别备注', noSpecialNote: '无特别备注',
 });
 Object.assign(translations.ms, {
+  verifyEmailTitle: 'Langkah 1 — Sahkan e-mel', verifyEmailSubtitle: 'Sahkan e-mel untuk meneruskan dengan selamat', verifyEmailRequired: 'Semak e-mel anda', verifyEmailInstructions: 'Semak pautan pengesahan atau minta e-mel baharu. Jika e-mel anda sudah disahkan, teruskan untuk log masuk.', verificationResent: 'Jika alamat layak, e-mel pengesahan telah dihantar.', continueToSignIn: 'Teruskan ke log masuk', useAnotherEmail: 'Gunakan alamat e-mel lain',
   registerTab: 'DAFTAR', loginRequired: 'Sila masukkan e-mel dan kata laluan.', nameRequired: 'Sila masukkan nama anda.', passwordLength: 'Kata laluan mestilah sekurang-kurangnya 8 aksara.', accountCreated: 'Pendaftaran berjaya. Sahkan akaun melalui e-mel, kemudian tunggu pengaktifan pentadbir.', unexpectedRetry: 'Ralat tidak dijangka berlaku. Sila cuba lagi.',
   emailRequired: 'Sila masukkan alamat e-mel.', confirmPassword: 'Sahkan Kata Laluan', passwordMismatch: 'Kata laluan tidak sepadan.', forgotPassword: 'Lupa kata laluan?', forgotPasswordTitle: 'Tetapkan Semula Kata Laluan', forgotPasswordSubtitle: 'Kami akan menghantar pautan selamat melalui e-mel', sendResetLink: 'HANTAR PAUTAN', passwordResetSent: 'Jika akaun wujud untuk e-mel ini, pautan tetapan semula telah dihantar.', backToSignIn: 'Kembali ke log masuk', resendConfirmation: 'Hantar semula e-mel pengesahan', confirmationResent: 'E-mel pengesahan dihantar. Sila semak peti masuk.', resetPasswordTitle: 'Pilih Kata Laluan Baharu', resetPasswordSubtitle: 'Masukkan dan sahkan kata laluan baharu', updatePassword: 'KEMAS KINI KATA LALUAN', passwordUpdated: 'Kata laluan berjaya dikemas kini.', sending: 'Menghantar…',
   staffPendingActivation: 'Pendaftaran berjaya. Akaun e-mel anda sah, tetapi akses POS masih menunggu pengaktifan pentadbir.', staffAccessDisabled: 'Akaun kakitangan ini berstatus {status}. Hubungi pentadbir untuk bantuan.',
@@ -500,12 +503,16 @@ const systemLabels={
 };
 export function translateSystemLabel(language,label){const values=systemLabels[label];return values?.[language==='zh'?1:language==='ms'?2:0]??label;}
 
+Object.assign(translations.en, { staffProfileManaged: 'Staff details are managed in Admin → Staff. Ask an administrator to update this record.', orderAccessIncomplete: 'Your role needs additional order-taking access. Ask an administrator to review its create, view, edit and submit permissions.' });
+Object.assign(translations.zh, { staffProfileManaged: '员工资料由管理后台的员工模块管理，请联系管理员更新。', orderAccessIncomplete: '此角色的点餐权限尚未完整，请联系管理员检查创建、查看、编辑和提交订单的权限。' });
+Object.assign(translations.ms, { staffProfileManaged: 'Butiran kakitangan diurus dalam Admin → Staff. Minta pentadbir mengemas kini rekod ini.', orderAccessIncomplete: 'Peranan anda memerlukan akses pesanan tambahan. Minta pentadbir menyemak kebenaran cipta, lihat, edit dan hantar pesanan.' });
+
 export function translateStatus(language, status) {
   const normalized = String(status || '').toUpperCase();
   const labels = {
-    en: { DRAFT: 'Draft', CONFIRMED: 'Confirmed', SUBMITTED: 'Submitted', PENDING: 'Pending', PREPARING: 'Preparing', READY: 'Ready', SERVED: 'Served', COMPLETED: 'Completed', CANCELLED: 'Cancelled', UNPAID: 'Unpaid', PARTIALLY_PAID: 'Partially Paid', PAID: 'Paid', AVAILABLE: 'Available', OCCUPIED: 'Occupied', RESERVED: 'Reserved', CLEANING: 'Cleaning', DISABLED: 'Disabled' },
-    zh: { DRAFT: '草稿', CONFIRMED: '已确认', SUBMITTED: '已提交', PENDING: '等待中', PREPARING: '制作中', READY: '已备妥', SERVED: '已上菜', COMPLETED: '已完成', CANCELLED: '已取消', UNPAID: '未付款', PARTIALLY_PAID: '部分付款', PAID: '已付款', AVAILABLE: '可用', OCCUPIED: '使用中', RESERVED: '已预留', CLEANING: '清洁中', DISABLED: '已停用' },
-    ms: { DRAFT: 'Draf', CONFIRMED: 'Disahkan', SUBMITTED: 'Dihantar', PENDING: 'Menunggu', PREPARING: 'Sedang Disediakan', READY: 'Sedia', SERVED: 'Dihidang', COMPLETED: 'Selesai', CANCELLED: 'Dibatalkan', UNPAID: 'Belum Dibayar', PARTIALLY_PAID: 'Dibayar Sebahagian', PAID: 'Dibayar', AVAILABLE: 'Tersedia', OCCUPIED: 'Diduduki', RESERVED: 'Ditempah', CLEANING: 'Pembersihan', DISABLED: 'Dilumpuhkan' },
+    en: { DRAFT: 'Draft', CONFIRMED: 'Confirmed', SUBMITTED: 'Submitted', PENDING: 'Pending', PREPARING: 'Preparing', READY: 'Ready', SERVED: 'Served', COMPLETED: 'Completed', CANCELLED: 'Cancelled', UNPAID: 'Unpaid', PARTIALLY_PAID: 'Partially Paid', PAID: 'Paid', AVAILABLE: 'Available', OCCUPIED: 'Occupied', RESERVED: 'Reserved', DIRTY: 'Dirty', CLEANING: 'Cleaning', DISABLED: 'Disabled' },
+    zh: { DRAFT: '草稿', CONFIRMED: '已确认', SUBMITTED: '已提交', PENDING: '等待中', PREPARING: '制作中', READY: '已备妥', SERVED: '已上菜', COMPLETED: '已完成', CANCELLED: '已取消', UNPAID: '未付款', PARTIALLY_PAID: '部分付款', PAID: '已付款', AVAILABLE: '可用', OCCUPIED: '使用中', RESERVED: '已预留', DIRTY: '待清洁', CLEANING: '清洁中', DISABLED: '已停用' },
+    ms: { DRAFT: 'Draf', CONFIRMED: 'Disahkan', SUBMITTED: 'Dihantar', PENDING: 'Menunggu', PREPARING: 'Sedang Disediakan', READY: 'Sedia', SERVED: 'Dihidang', COMPLETED: 'Selesai', CANCELLED: 'Dibatalkan', UNPAID: 'Belum Dibayar', PARTIALLY_PAID: 'Dibayar Sebahagian', PAID: 'Dibayar', AVAILABLE: 'Tersedia', OCCUPIED: 'Diduduki', RESERVED: 'Ditempah', DIRTY: 'Kotor', CLEANING: 'Pembersihan', DISABLED: 'Dilumpuhkan' },
   };
   return labels[language]?.[normalized] ?? labels.en[normalized] ?? normalized;
 }
@@ -517,4 +524,146 @@ export function translatePackaging(language, code) {
   };
   const index = language === 'zh' ? 1 : language === 'ms' ? 2 : 0;
   return labels[code]?.[index] ?? String(code || '').replaceAll('_', ' ');
+}
+
+const voucherLabels = {
+  cartReviewDiscountHelp: ['Review your items and discounts before continuing.', '继续前请确认商品和优惠。', 'Semak item dan diskaun anda sebelum meneruskan.'],
+  cartCurrentBill: ['Current bill', '当前账单', 'Bil semasa'],
+  voucherPanelTitle: ['Promotions & vouchers', '促销与优惠券', 'Promosi & baucar'],
+  voucherPickerTitle: ['Choose a voucher', '选择优惠券', 'Pilih baucar'],
+  voucherOffersEyebrow: ['Offers for this order', '本单优惠', 'Tawaran untuk pesanan ini'],
+  voucherAutoPromotion: ['Applied automatically', '已自动应用', 'Digunakan secara automatik'],
+  voucherAppliedLabel: ['Applied', '已使用', 'Digunakan'],
+  voucherAppliedSuccess: ['Voucher applied. Your order total has been updated.', '优惠券已使用，订单金额已更新。', 'Baucar digunakan. Jumlah pesanan telah dikemas kini.'],
+  voucherRemovedSuccess: ['Voucher removed. Your order total has been updated.', '优惠券已移除，订单金额已更新。', 'Baucar dibuang. Jumlah pesanan telah dikemas kini.'],
+  voucherRemove: ['Remove', '移除', 'Buang'],
+  voucherSelect: ['Select voucher', '选择优惠券', 'Pilih baucar'],
+  voucherChange: ['Change voucher', '更换优惠券', 'Tukar baucar'],
+  voucherAvailableWord: ['available', '张可用', 'tersedia'],
+  voucherAvailableCount: ['{count} available for this order', '本单有 {count} 张可用', '{count} tersedia untuk pesanan ini'],
+  voucherLoading: ['Loading vouchers…', '正在加载优惠券…', 'Memuatkan baucar…'],
+  voucherBrowseRetry: ['Open to reload available offers', '打开以重新加载优惠', 'Buka untuk muat semula tawaran'],
+  voucherCodeLabel: ['Have a voucher code?', '已有优惠码？', 'Ada kod baucar?'],
+  voucherCodePlaceholder: ['Enter voucher code', '输入优惠码', 'Masukkan kod baucar'],
+  voucherApply: ['Apply', '使用', 'Guna'],
+  voucherClose: ['Close voucher picker', '关闭优惠券选择', 'Tutup pilihan baucar'],
+  voucherSearch: ['Search voucher name or code', '搜索优惠券名称或优惠码', 'Cari nama atau kod baucar'],
+  voucherEligibility: ['Voucher eligibility', '优惠券可用状态', 'Kelayakan baucar'],
+  voucherAvailableTab: ['Available', '可用', 'Tersedia'],
+  voucherUnavailableTab: ['Not available', '不可用', 'Tidak tersedia'],
+  voucherChooseHelp: ['Choose one offer for this order, or enter a code in the order summary.', '为本单选择一张优惠券，或在订单摘要中输入优惠码。', 'Pilih satu tawaran untuk pesanan ini atau masukkan kod dalam ringkasan pesanan.'],
+  voucherReplacementHelp: ['Applying another voucher will replace the current voucher.', '使用其他优惠券将替换当前优惠券。', 'Menggunakan baucar lain akan menggantikan baucar semasa.'],
+  voucherOnePerOrder: ['One voucher per order. Offer conditions apply.', '每单限用一张优惠券，须符合优惠条件。', 'Satu baucar bagi setiap pesanan. Syarat tawaran terpakai.'],
+  voucherOff: ['OFF', '优惠', 'DISKAUN'],
+  voucherMinSpend: ['Min. spend {amount}', '最低消费 {amount}', 'Belanja min. {amount}'],
+  voucherNoMinimum: ['No minimum spend', '无最低消费', 'Tiada belanja minimum'],
+  voucherMaxSaving: ['Up to {amount} off', '最高优惠 {amount}', 'Diskaun sehingga {amount}'],
+  voucherValidUntil: ['Valid until {date}', '有效期至 {date}', 'Sah sehingga {date}'],
+  voucherDone: ['Done', '完成', 'Selesai'],
+  voucherRetry: ['Retry loading vouchers', '重新加载优惠券', 'Cuba muat baucar lagi'],
+  voucherSearchEmpty: ['No matching vouchers', '没有匹配的优惠券', 'Tiada baucar sepadan'],
+  voucherSearchHelp: ['Try a different name or code.', '请尝试其他名称或优惠码。', 'Cuba nama atau kod lain.'],
+  voucherNoAvailable: ['No eligible vouchers for this order', '本单暂无可用优惠券', 'Tiada baucar layak untuk pesanan ini'],
+  voucherNoUnavailable: ['No unavailable vouchers', '没有不可用的优惠券', 'Tiada baucar yang tidak tersedia'],
+  voucherEmptyHelp: ['Check the other tab for offer availability and conditions.', '可在另一选项卡查看优惠状态和使用条件。', 'Semak tab lain untuk ketersediaan dan syarat tawaran.'],
+  voucherLoadFailed: ['Unable to load vouchers. Please retry.', '无法加载优惠券，请重试。', 'Baucar tidak dapat dimuatkan. Sila cuba lagi.'],
+  voucherActionUnavailable: ['Voucher changes are unavailable for this order.', '此订单暂时无法更改优惠券。', 'Baucar tidak boleh diubah untuk pesanan ini.'],
+  voucherApplyFailed: ['Unable to update the voucher. Please retry.', '无法更新优惠券，请重试。', 'Baucar tidak dapat dikemas kini. Sila cuba lagi.'],
+  voucherPaymentLocked: ['Vouchers cannot be changed after a payment is recorded.', '记录付款后无法更改优惠券。', 'Baucar tidak boleh diubah selepas bayaran direkodkan.'],
+  voucherStatus_DISABLED: ['This voucher is inactive.', '此优惠券尚未启用。', 'Baucar ini tidak aktif.'],
+  voucherStatus_NOT_STARTED: ['This offer has not started yet.', '此优惠尚未开始。', 'Tawaran ini belum bermula.'],
+  voucherStatus_EXPIRED: ['This voucher has expired.', '此优惠券已过期。', 'Baucar ini telah tamat tempoh.'],
+  voucherStatus_ROLE_NOT_ALLOWED: ['Your staff role is not allowed to use this voucher.', '您的员工角色无权使用此优惠券。', 'Peranan kakitangan anda tidak dibenarkan menggunakan baucar ini.'],
+  voucherStatus_APPROVAL_UNAVAILABLE: ['Manager approval is required and is currently unavailable.', '此优惠需要经理批准，目前暂不可用。', 'Kelulusan pengurus diperlukan dan belum tersedia.'],
+  voucherStatus_TIME_NOT_ALLOWED: ['This offer is not available at this day or time.', '此优惠不适用于当前日期或时段。', 'Tawaran ini tidak tersedia pada hari atau waktu ini.'],
+  voucherStatus_USAGE_LIMIT_REACHED: ['This voucher has reached its usage limit.', '此优惠券已达到使用次数上限。', 'Baucar ini telah mencapai had penggunaan.'],
+  voucherStatus_MINIMUM_SPEND_NOT_REACHED: ['The order does not meet the minimum spend.', '订单尚未达到最低消费。', 'Pesanan belum mencapai belanja minimum.'],
+  voucherStatus_ORDER_TYPE_NOT_ALLOWED: ['This voucher does not apply to this order type.', '此优惠券不适用于当前订单类型。', 'Baucar ini tidak terpakai untuk jenis pesanan ini.'],
+  voucherStatus_STACKING_CONFLICT: ['Cannot be combined with the current promotion or manual discount.', '不能与当前促销或手动折扣同时使用。', 'Tidak boleh digabungkan dengan promosi atau diskaun manual semasa.'],
+  voucherStatus_NO_ELIGIBLE_ITEMS: ['No eligible items in this order.', '此订单没有符合条件的商品。', 'Tiada item yang layak dalam pesanan ini.'],
+  voucherStatus_ORDER_NOT_EDITABLE: ['This order can no longer be changed.', '此订单已无法更改。', 'Pesanan ini tidak lagi boleh diubah.'],
+  receiptBill: ['Bill', '账单', 'Bil'],
+  receiptItems: ['Items', '商品', 'Item'],
+  receiptVoucher: ['Voucher', '优惠券', 'Baucar'],
+  receiptIncluded: ['included', '已含', 'termasuk'],
+  receiptRounding: ['Rounding', '舍入调整', 'Pembundaran'],
+  receiptPaymentReference: ['Reference', '付款参考号', 'Rujukan'],
+};
+for (const [key, labels] of Object.entries(voucherLabels)) {
+  SUPPORTED_LANGUAGES.forEach((language, index) => { translations[language][key] = labels[index]; });
+}
+
+const orderReviewLabels = {
+  reviewEstimatedSubtotal: ['Estimated subtotal', '预计小计', 'Anggaran jumlah kecil'],
+  reviewCalculatedByServer: ['Calculated by server', '由服务器计算', 'Dikira oleh pelayan'],
+  reviewWaitingForSave: ['Waiting for draft save', '等待保存草稿', 'Menunggu draf disimpan'],
+  reviewSavedTotal: ['Latest saved draft total', '最近保存的草稿总额', 'Jumlah draf terakhir disimpan'],
+  reviewWholeOrderTax: ['Whole-order tax', '整单税费', 'Cukai seluruh pesanan'],
+  reviewWholeOrderServiceCharge: ['Whole-order service charge', '整单服务费', 'Caj perkhidmatan seluruh pesanan'],
+  reviewWholeOrderSavedTotal: ['Latest saved whole-order total', '最近保存的整单总额', 'Jumlah seluruh pesanan terakhir disimpan'],
+  reviewSavedHelp: ['Tax, service charge and total are from the latest saved draft and may change when submitted.', '税费、服务费和总额来自最近保存的草稿，提交时可能变更。', 'Cukai, caj perkhidmatan dan jumlah adalah daripada draf terakhir disimpan dan mungkin berubah semasa penghantaran.'],
+  reviewAddOnSavedHelp: ['Whole-order amounts include earlier submitted items and the latest saved add-on items. Amounts may change when submitted.', '整单金额包含之前已提交的商品和最近保存的加单商品，提交时金额可能变更。', 'Amaun seluruh pesanan termasuk item yang telah dihantar dan item tambahan terakhir yang disimpan. Amaun mungkin berubah semasa penghantaran.'],
+  orderPriceSummary: ['Price summary', '费用明细', 'Ringkasan harga'],
+  orderRounding: ['Rounding', '金额调整', 'Pembundaran'],
+  orderQuantity: ['Quantity {count}', '数量 {count}', 'Kuantiti {count}'],
+  orderVoidedItem: ['Voided / cancelled', '已作废／取消', 'Dibatalkan'],
+  orderSendUnavailable: ['Order submission is unavailable. Please try again.', '暂时无法提交订单，请重试。', 'Pesanan tidak dapat dihantar. Sila cuba lagi.'],
+  orderReviewCard: ['Order review', '订单确认', 'Semakan pesanan'],
+  orderItemCount: ['{count} items', '{count} 件商品', '{count} item'],
+  orderOneItem: ['1 item', '1 件商品', '1 item'],
+  orderItemsToSend: ['Items to send', '待发送商品', 'Item untuk dihantar'],
+  orderReviewItems: ['Your items', '已选商品', 'Item anda'],
+  orderLineTotal: ['Amount', '金额', 'Amaun'],
+  orderNoNewItems: ['No new items to send. Return to the menu to add an item.', '没有待发送商品，请返回菜单添加商品。', 'Tiada item baharu untuk dihantar. Kembali ke menu untuk menambah item.'],
+  orderBillTotal: ['Bill total', '账单总额', 'Jumlah bil'],
+  orderAddOnTotalHelp: ['The bill total includes earlier rounds. Only the new items listed above will be sent.', '账单总额包含之前的轮次，仅发送以上新增商品。', 'Jumlah bil termasuk pusingan terdahulu. Hanya item baharu di atas akan dihantar.'],
+  orderDetailsTitle: ['Order details', '订单详情', 'Butiran pesanan'],
+  orderRefresh: ['Refresh order details', '刷新订单详情', 'Muat semula butiran pesanan'],
+  orderDetailsLoading: ['Loading order details…', '正在加载订单详情…', 'Memuatkan butiran pesanan…'],
+  orderPaymentUnavailable: ['Payment is unavailable for this order. Refresh the details before continuing.', '此订单暂时无法付款，请刷新详情后继续。', 'Bayaran tidak tersedia untuk pesanan ini. Muat semula butiran sebelum meneruskan.'],
+  orderCancelledReadonly: ['This order is cancelled and cannot be changed.', '此订单已取消，无法修改。', 'Pesanan ini telah dibatalkan dan tidak boleh diubah.'],
+};
+for (const [key, labels] of Object.entries(orderReviewLabels)) {
+  SUPPORTED_LANGUAGES.forEach((language, index) => { translations[language][key] = labels[index]; });
+}
+
+const shiftSignOutLabels = {
+  activeShiftSignOutTitle: ['Unable to sign out', '暂时无法退出登录', 'Tidak dapat log keluar'],
+  activeShiftSignOutMessage: ['This terminal has an open shift. Close the shift before signing out, or use Switch Staff to hand over.', '此终端仍有未结束的班次。请先关闭班次再退出登录；如需交接，请使用“切换员工”。', 'Terminal ini mempunyai syif yang masih dibuka. Tutup syif sebelum log keluar, atau gunakan Tukar Kakitangan untuk menyerahkan tugas.'],
+  activeShiftUnlockHelp: ['Unlock the terminal to close the shift.', '请先解锁终端，再关闭班次。', 'Buka kunci terminal untuk menutup syif.'],
+  activeShiftReturnLock: ['Return to lock screen', '返回锁定画面', 'Kembali ke skrin kunci'],
+  activeShiftReturnPos: ['Return to POS', '返回收银台', 'Kembali ke POS'],
+  activeShiftGoToShift: ['Go to Shift', '前往班次', 'Pergi ke Syif'],
+};
+for (const [key, labels] of Object.entries(shiftSignOutLabels)) {
+  SUPPORTED_LANGUAGES.forEach((language, index) => { translations[language][key] = labels[index]; });
+}
+
+const sessionHeaderLabels = {
+  shellWorkspace: ['POS workspace', '收银工作区', 'Ruang kerja POS'],
+  shellRestaurantPos: ['Restaurant POS', '餐厅收银系统', 'POS Restoran'],
+  shellCurrentShift: ['Current Shift', '当前班次', 'Syif Semasa'],
+  shellShiftOpen: ['Open', '进行中', 'Dibuka'],
+  shellShiftClosed: ['Closed', '已结束', 'Ditutup'],
+  shellNoOpenShift: ['No open shift', '未开班', 'Tiada syif terbuka'],
+  shellStaffActive: ['Staff session active', '员工已登录', 'Sesi kakitangan aktif'],
+  shellLanguage: ['Language', '语言', 'Bahasa'],
+  shellStaffMenu: ['Staff account: {name}', '员工账户：{name}', 'Akaun kakitangan: {name}'],
+  shellStaffActions: ['Staff actions', '员工操作', 'Tindakan kakitangan'],
+  shellStaffAccount: ['Staff account', '员工账户', 'Akaun kakitangan'],
+  shellProfileHelp: ['View your profile', '查看个人资料', 'Lihat profil anda'],
+  shellSwitchStaff: ['Switch Staff', '切换员工', 'Tukar Kakitangan'],
+  shellSwitchHelp: ['Sign in with another staff PIN', '使用另一位员工的 PIN 登录', 'Log masuk dengan PIN kakitangan lain'],
+};
+for (const [key, labels] of Object.entries(sessionHeaderLabels)) {
+  SUPPORTED_LANGUAGES.forEach((language, index) => { translations[language][key] = labels[index]; });
+}
+
+const paymentRefreshLabels = {
+  staleDraftCloseReview: ['Close this dialog to review the latest cart, then reopen the item.', '请关闭窗口，检查最新购物车后重新打开商品。', 'Tutup dialog ini untuk menyemak troli terkini, kemudian buka semula item.'],
+  paymentRecordedRefreshFailed: ['Payment recorded, but the balance could not be refreshed. Retry loading the balance before taking another payment.', '付款已记录，但无法刷新余额。请先重试加载余额，再收取下一笔付款。', 'Bayaran telah direkodkan, tetapi baki tidak dapat dimuat semula. Cuba muat semula baki sebelum menerima bayaran lain.'],
+  paymentBalanceRefreshFailed: ['Unable to refresh the payment balance. Please try again.', '无法刷新付款余额，请重试。', 'Baki bayaran tidak dapat dimuat semula. Sila cuba lagi.'],
+};
+for (const [key, labels] of Object.entries(paymentRefreshLabels)) {
+  SUPPORTED_LANGUAGES.forEach((language, index) => { translations[language][key] = labels[index]; });
 }

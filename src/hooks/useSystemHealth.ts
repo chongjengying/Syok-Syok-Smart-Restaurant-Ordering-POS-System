@@ -18,27 +18,28 @@ export function useSystemHealth(enabled=true){
   const activeRequest=useRef<Promise<void>|null>(null);
   const controller=useRef<AbortController|null>(null);
 
-  const refresh=useCallback(()=>{
+  const load=useCallback((force=false)=>{
     if(!enabled)return Promise.resolve();
     if(activeRequest.current)return activeRequest.current;
     if(hasData.current)setIsRefreshing(true);else setIsLoading(true);
     const requestController=new AbortController();
     controller.current=requestController;
     const request=(async()=>{
-      const result=await getSystemHealth(requestController.signal);
+      const result=await getSystemHealth(requestController.signal,force);
       if(!mounted.current||requestController.signal.aborted)return;
       if(result.error||!result.data){setError(result.error?.message||'Health dashboard is unavailable.');return;}
       setData(mergeRealtimeHealth(result.data,realtimeRef.current));hasData.current=true;setError('');
     })().catch(cause=>{if(mounted.current&&!requestController.signal.aborted)setError(cause instanceof Error?cause.message:'Health dashboard is unavailable.');}).finally(()=>{if(controller.current!==requestController)return;activeRequest.current=null;if(mounted.current){setIsLoading(false);setIsRefreshing(false);}});
     activeRequest.current=request;return request;
   },[enabled]);
+  const refresh=useCallback(()=>load(true),[load]);
 
   useEffect(()=>{realtimeRef.current=realtime;setData(current=>current?mergeRealtimeHealth(current,realtime):current);},[realtime]);
   useEffect(()=>{
-    mounted.current=true;if(!enabled){setIsLoading(false);return undefined;}void refresh();
-    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void refresh();},SYSTEM_HEALTH_CONFIG.refreshMs);
+    mounted.current=true;if(!enabled){setIsLoading(false);return undefined;}void load();
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},SYSTEM_HEALTH_CONFIG.refreshMs);
     return()=>{mounted.current=false;window.clearInterval(timer);controller.current?.abort();activeRequest.current=null;};
-  },[enabled,refresh]);
+  },[enabled,load]);
 
   useEffect(()=>{
     if(!enabled)return undefined;

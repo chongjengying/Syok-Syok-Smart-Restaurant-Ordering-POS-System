@@ -1,5 +1,6 @@
 import { env } from '../config/env';
 import { supabase } from '../infrastructure/supabase/client';
+import { deviceProofHeaders } from '../infrastructure/supabase/deviceCredential';
 
 const queue=[];
 let flushTimer;
@@ -27,7 +28,7 @@ export async function flushApiTelemetry(){
     if(!data.session)return;
     const response=await fetch(`${env.supabaseUrl}/functions/v1/system-health/events`,{
       method:'POST',
-      headers:{apikey:env.supabaseKey,Authorization:`Bearer ${data.session.access_token}`,'Content-Type':'application/json'},
+      headers:{apikey:env.supabaseKey,Authorization:`Bearer ${data.session.access_token}`,...deviceProofHeaders(),'Content-Type':'application/json'},
       body:JSON.stringify({events}),
     });
     if(!response.ok){

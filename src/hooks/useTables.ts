@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getTables, subscribeToTables } from '../services/table.service';
 import type { RestaurantTable } from '../types/table';
 import { createRealtimeRecoveryTracker } from '../services/realtime-recovery.service';
@@ -12,25 +12,30 @@ export function useTables(enabled = true, { includeInactive = false, branchId }:
   const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [realtimeError, setRealtimeError] = useState('');
+  const requestSequence = useRef(0);
+  const invalidate = useCallback(() => { requestSequence.current++; }, []);
 
   const refresh = useCallback(async ({ signal, silent = false }: { signal?: AbortSignal; silent?: boolean } = {}) => {
     if (!enabled) return;
+    const request = ++requestSequence.current;
     if (!silent) setIsLoading(true);
     const result = await getTables({ signal, includeInactive, branchId });
-    if (signal?.aborted) return;
+    if (signal?.aborted || request !== requestSequence.current) return;
     if (result.error || !result.data) {
       setError(result.error?.message || 'Unable to load restaurant tables.');
     } else {
       setTables(result.data);
       setError('');
     }
-    if (!silent) setIsLoading(false);
+    setIsLoading(false);
   }, [enabled, includeInactive, branchId]);
 
   useEffect(() => {
     if (!enabled) {
       setTables([]);
       setError('');
+      setRealtimeError('');
       setIsLoading(false);
       return undefined;
     }
@@ -45,20 +50,22 @@ export function useTables(enabled = true, { includeInactive = false, branchId }:
       (status) => {
         const realtime = trackRealtime(status);
         if (active && realtime.failed) {
-          setError('Live table updates are temporarily unavailable.');
+          setRealtimeError('Live table updates are temporarily unavailable.');
         }
+        if (active && realtime.connected) setRealtimeError('');
         if (active && realtime.shouldRefetch) void load(true);
       },
     );
 
     return () => {
       active = false;
+      invalidate();
       controller.abort();
       unsubscribe();
     };
-  }, [enabled, refresh]);
+  }, [enabled, refresh, invalidate]);
 
-  return { tables, isLoading, error, refresh };
+  return { tables, isLoading, error: error || realtimeError, refresh };
 }
 
 export const useRestaurantTables = useTables;

@@ -28,10 +28,12 @@ export function getDeviceDisplayName() {
 export async function resolveTerminal() {
   return accountSupabase.rpc('resolve_authenticated_terminal', { p_device_identifier: getDeviceIdentifier() });
 }
-export async function endOperatorSession({ handoff = false } = {}) {
+export async function endOperatorSession({ handoff = false, alreadyEnded = false } = {}) {
   if (isOperatorMode()) {
-    const result = await operatorSupabase.rpc(handoff ? 'switch_terminal_staff_session' : 'end_terminal_staff_session');
-    if (result.error) return result;
+    if (!alreadyEnded) {
+      const result = await operatorSupabase.rpc(handoff ? 'switch_terminal_staff_session' : 'end_terminal_staff_session');
+      if (result.error) return result;
+    }
     // Both clients currently hold the terminal JWT. Revoking it would also log out the device.
     await operatorSupabase.auth.stopAutoRefresh();
   }

@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { useAdminOperations } from "../../hooks/useAdminOperations";
 import { getOrder, listOrderVoidApprovers, voidOrderWithManagerApproval } from "../../services/order.service";
+import AccessibleDialog from "./AccessibleDialog";
+import OrderItemLine from "../orders/OrderItemLine";
+import OrderTotals from "../orders/OrderTotals";
+import StatusBadge from "../ui/StatusBadge";
 export default function AdminOrders({ canManage = false }) {
   const s = useAdminOperations("orders");
   const [selected, setSelected] = useState(null);
@@ -17,6 +21,9 @@ export default function AdminOrders({ canManage = false }) {
   const [recentManagerIds, setRecentManagerIds] = useState([]);
   const [pin, setPin] = useState("");
   const pinRef = useRef(null);
+  const detailRequest = useRef(0);
+  const cancellationPending = useRef(false);
+  useEffect(() => () => { detailRequest.current++; }, []);
   const selectedManager = useMemo(
     () => managers.find((manager) => manager.id === managerId) || null,
     [managerId, managers],
@@ -45,6 +52,10 @@ export default function AdminOrders({ canManage = false }) {
       setManagers(result.data || []);
       setDetailError(result.error?.message || "");
       setManagersLoading(false);
+    }).catch((cause) => {
+      if (!active) return;
+      setDetailError(cause instanceof Error ? cause.message : "Unable to load approvers.");
+      setManagersLoading(false);
     });
     return () => { active = false; };
   }, [approvalOpen, selected?.id]);
@@ -58,12 +69,20 @@ export default function AdminOrders({ canManage = false }) {
     }
   }, [approvalOpen]);
   const open = async (row) => {
+    const request = ++detailRequest.current;
     setSelected(row);
     setDetail(null);
     setDetailError("");
-    const r = await getOrder(row.id);
-    setDetail(r.data);
-    setDetailError(r.error?.message || "");
+    setReason("");
+    try {
+      const r = await getOrder(row.id);
+      if (request !== detailRequest.current) return;
+      setDetail(r.data);
+      setDetailError(r.error?.message || (!r.data ? "Order details are unavailable." : ""));
+    } catch (cause) {
+      if (request !== detailRequest.current) return;
+      setDetailError(cause instanceof Error ? cause.message : "Unable to load order details.");
+    }
   };
   const requestCancellation = () => {
     if (reason.trim().length < 3) {
@@ -83,28 +102,45 @@ export default function AdminOrders({ canManage = false }) {
     window.setTimeout(() => pinRef.current?.focus(), 0);
   };
   const cancel = async () => {
+    if (cancellationPending.current || !selected || !canManage) return;
     if (!managerId || pin.length !== 6) {
       setDetailError("Select a manager and enter their six-digit PIN.");
       return;
     }
+    cancellationPending.current = true;
     setBusy(true);
     setDetailError("");
-    const r = await voidOrderWithManagerApproval(selected.id, managerId, pin, reason);
-    setBusy(false);
-    if (r.error) {
-      setDetailError(r.error.message);
-      return;
+    try {
+      const r = await voidOrderWithManagerApproval(selected.id, managerId, pin, reason);
+      if (r.error) {
+        setDetailError(r.error.message);
+        return;
+      }
+      const nextRecentManagerIds = [managerId, ...recentManagerIds.filter((id) => id !== managerId)].slice(0, 3);
+      setRecentManagerIds(nextRecentManagerIds);
+      // A browser storage failure must not misreport a successful void as failed.
+      try { window.localStorage.setItem("recentVoidManagers", JSON.stringify(nextRecentManagerIds)); } catch { /* Optional shortcut history. */ }
+      setApprovalOpen(false);
+      setPin("");
+      setSelected(null);
+      setReason("");
+      await s.refresh();
+    } catch (cause) {
+      setDetailError(cause instanceof Error ? cause.message : "Unable to void the order.");
+    } finally {
+      cancellationPending.current = false;
+      setBusy(false);
     }
-    const nextRecentManagerIds = [managerId, ...recentManagerIds.filter((id) => id !== managerId)].slice(0, 3);
-    setRecentManagerIds(nextRecentManagerIds);
-    window.localStorage.setItem("recentVoidManagers", JSON.stringify(nextRecentManagerIds));
+  };
+  const closeApproval = () => {
+    if (cancellationPending.current) return;
     setApprovalOpen(false);
-    setSelected(null);
-    setReason("");
-    await s.refresh();
+    setPin("");
+    setDetailError("");
   };
   const closeOrder = () => {
-    if (busy) return;
+    if (cancellationPending.current) return;
+    detailRequest.current++;
     setApprovalOpen(false);
     setSelected(null);
     setReason("");
@@ -179,6 +215,7 @@ export default function AdminOrders({ canManage = false }) {
         <input
           type="date"
           aria-label="From date"
+          max={s.filters.dateTo || undefined}
           value={s.filters.dateFrom || ""}
           onChange={(e) => s.setFilter("dateFrom", e.target.value)}
           className="rounded-xl border px-3"
@@ -186,16 +223,17 @@ export default function AdminOrders({ canManage = false }) {
         <input
           type="date"
           aria-label="To date"
+          min={s.filters.dateFrom || undefined}
           value={s.filters.dateTo || ""}
           onChange={(e) => s.setFilter("dateTo", e.target.value)}
           className="rounded-xl border px-3"
         />
       </div>
       {s.error && (
-        <p className="rounded-xl bg-red-50 p-3 text-red-700">{s.error}</p>
+        <p role="alert" className="rounded-xl bg-red-50 p-3 text-red-700">{s.error}</p>
       )}
       {s.isLoading ? (
-        <p>Loading orders…</p>
+        <p role="status">Loading orders…</p>
       ) : s.rows.length === 0 ? (
         <p className="rounded-xl bg-white p-8 text-center text-gray-400">
           No orders found.
@@ -221,7 +259,7 @@ export default function AdminOrders({ canManage = false }) {
                   onClick={() => void open(o)}
                   className="cursor-pointer border-t hover:bg-amber-50"
                 >
-                  <td className="p-3 font-bold">{o.order_number}</td>
+                  <td className="p-3 font-bold"><button type="button" onClick={(event) => { event.stopPropagation(); void open(o); }} className="rounded px-1 py-2 underline decoration-dotted underline-offset-4 focus-visible:outline-2">{o.order_number}</button></td>
                   <td className="p-3">
                     {o.dining_mode}
                     <small className="block text-gray-400">
@@ -229,8 +267,8 @@ export default function AdminOrders({ canManage = false }) {
                     </small>
                   </td>
                   <td className="p-3">{o.staff_name || o.user_id}</td>
-                  <td className="p-3">{o.status}</td>
-                  <td className="p-3">{o.payment_status}</td>
+                  <td className="p-3"><StatusBadge value={o.status}/></td>
+                  <td className="p-3"><StatusBadge value={o.payment_status}/></td>
                   <td className="p-3 text-right font-black">
                     RM {Number(o.total).toFixed(2)}
                   </td>
@@ -241,25 +279,24 @@ export default function AdminOrders({ canManage = false }) {
               ))}
             </tbody>
           </table>
-          <Pager state={s} />
         </div>
       )}
+      {!s.isLoading && (s.total > 0 || Number(s.filters.page) > 1) && <Pager state={s}/>}
       {selected && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6">
+        <AccessibleDialog labelledBy="admin-order-title" onClose={closeOrder}>
             <div className="flex justify-between">
-              <h2 className="text-xl font-black">{selected.order_number}</h2>
-              <button onClick={closeOrder} aria-label="Close order details">
+              <h2 id="admin-order-title" className="text-xl font-black">{selected.order_number}</h2>
+              <button disabled={busy} onClick={closeOrder} aria-label="Close order details">
                 <X />
               </button>
             </div>
-            {detailError && (
-              <p className="my-3 rounded-xl bg-red-50 p-3 text-red-700">
+            {detailError && !approvalOpen && (
+              <p role="alert" className="my-3 rounded-xl bg-red-50 p-3 text-red-700">
                 {detailError}
               </p>
             )}
             {!detail && !detailError ? (
-              <p className="py-8">Loading details…</p>
+              <p role="status" className="py-8">Loading details…</p>
             ) : (
               detail && (
                 <>
@@ -267,12 +304,12 @@ export default function AdminOrders({ canManage = false }) {
                     <div>
                       Status
                       <br />
-                      <strong>{detail.status}</strong>
+                      <StatusBadge value={detail.status}/>
                     </div>
                     <div>
                       Payment
                       <br />
-                      <strong>{detail.paymentStatus}</strong>
+                      <StatusBadge value={detail.paymentStatus}/>
                     </div>
                     <div>
                       Total
@@ -282,16 +319,12 @@ export default function AdminOrders({ canManage = false }) {
                   </div>
                   <h3 className="font-black">Items</h3>
                   {detail.items.map((i) => (
-                    <div
-                      key={i.id}
-                      className="flex justify-between border-b py-2 text-sm"
-                    >
-                      <span>
-                        {i.quantity}× {i.name}
-                      </span>
-                      <strong>RM {i.subtotal.toFixed(2)}</strong>
-                    </div>
+                    <OrderItemLine key={i.id} name={i.name} quantity={i.quantity} amount={i.subtotal}
+                      options={i.options} note={i.specialRequest} currencyCode={detail.currencyCode}
+                      takeaway={i.serviceMode === "TAKEAWAY"}
+                      voided={["VOIDED", "CANCELLED"].includes(i.itemStatus)}/>
                   ))}
+                  <OrderTotals order={detail}/>
                   <h3 className="mt-5 font-black">Timeline</h3>
                   {detail.statusHistory.map((h) => (
                     <div
@@ -313,6 +346,7 @@ export default function AdminOrders({ canManage = false }) {
                         <label className="text-sm font-bold">
                           Cancellation reason
                           <textarea
+                            maxLength={500}
                             value={reason}
                             onChange={(e) => setReason(e.target.value)}
                             className="mt-1 w-full rounded-xl border p-3"
@@ -330,24 +364,22 @@ export default function AdminOrders({ canManage = false }) {
                 </>
               )
             )}
-          </div>
-        </div>
+        </AccessibleDialog>
       )}
       {approvalOpen && selected && detail && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4" role="presentation">
-          <section role="dialog" aria-modal="true" aria-labelledby="void-approval-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+        <AccessibleDialog labelledBy="void-approval-title" onClose={closeApproval} className="max-w-md">
             <div className="flex items-start justify-between gap-4">
               <div className="flex gap-3">
                 <span className="rounded-full bg-amber-100 p-2 text-amber-700"><ShieldCheck size={22} /></span>
                 <div><h2 id="void-approval-title" className="text-xl font-black">Manager Approval Required</h2><p className="mt-1 text-sm text-gray-500">A manager must authorize this action.</p></div>
               </div>
-              <button disabled={busy} onClick={() => setApprovalOpen(false)} aria-label="Close approval"><X /></button>
+              <button disabled={busy} onClick={closeApproval} aria-label="Close approval"><X /></button>
             </div>
             <dl className="my-6 grid grid-cols-2 gap-4 rounded-xl bg-gray-50 p-4">
               <div><dt className="text-xs font-bold uppercase text-gray-400">Action</dt><dd className="mt-1 font-black">Void Order {selected.order_number}</dd></div>
               <div><dt className="text-xs font-bold uppercase text-gray-400">Amount</dt><dd className="mt-1 font-black">RM {detail.total.toFixed(2)}</dd></div>
             </dl>
-            <div className="space-y-3">
+            <fieldset disabled={busy} className="space-y-3">
               <div className="flex items-end justify-between gap-3">
                 <label className="flex-1 text-sm font-bold" htmlFor="manager-search">
                   Manager
@@ -414,20 +446,19 @@ export default function AdminOrders({ canManage = false }) {
                   <p className="px-4 py-6 text-center text-sm font-bold text-gray-400">No manager found.</p>
                 )}
               </div>
-            </div>
+            </fieldset>
             <label className="mt-5 block text-sm font-bold">Manager PIN
-              <input ref={pinRef} autoFocus inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(event) => { setPin(event.target.value.replace(/\D/g, "").slice(0, 6)); setDetailError(""); }} className="sr-only" aria-label="Six-digit manager PIN" />
-              <button type="button" onClick={() => pinRef.current?.focus()} className="mt-3 flex w-full justify-center gap-4 rounded-xl border bg-gray-50 p-4 ring-[#D4AF37]/30 transition focus-visible:outline-none focus-visible:ring-4" aria-label={`${pin.length} of 6 PIN digits entered`}>
+              <input ref={pinRef} type="password" disabled={busy} autoFocus inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(event) => { setPin(event.target.value.replace(/\D/g, "").slice(0, 6)); setDetailError(""); }} className="sr-only" aria-label="Six-digit manager PIN" />
+              <button type="button" disabled={busy} onClick={() => pinRef.current?.focus()} className="mt-3 flex w-full justify-center gap-4 rounded-xl border bg-gray-50 p-4 ring-[#D4AF37]/30 transition focus-visible:outline-none focus-visible:ring-4" aria-label={`${pin.length} of 6 PIN digits entered`}>
                 {[0, 1, 2, 3, 4, 5].map((index) => <i key={index} className={`h-3 w-3 rounded-full border ${index < pin.length ? "border-[#D4AF37] bg-[#D4AF37]" : "border-gray-400"}`} />)}
               </button>
             </label>
             {detailError && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{detailError}</p>}
             <div className="mt-6 grid grid-cols-2 gap-3">
-              <button disabled={busy} onClick={() => { setApprovalOpen(false); setPin(""); setDetailError(""); }} className="rounded-xl border px-4 py-3 font-bold disabled:opacity-50">Cancel</button>
+              <button disabled={busy} onClick={closeApproval} className="rounded-xl border px-4 py-3 font-bold disabled:opacity-50">Cancel</button>
               <button disabled={busy || !managerId || pin.length !== 6} onClick={() => void cancel()} className="rounded-xl bg-red-600 px-4 py-3 font-black text-white disabled:opacity-40">{busy ? "Approving…" : "Approve"}</button>
             </div>
-          </section>
-        </div>
+        </AccessibleDialog>
       )}
     </section>
   );
@@ -435,13 +466,13 @@ export default function AdminOrders({ canManage = false }) {
 function Pager({ state }) {
   const page = Number(state.filters.page || 1);
   return (
-    <div className="flex items-center justify-between border-t p-3 text-xs">
+    <nav aria-label="Order pagination" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white p-3 text-xs">
       <span>{state.total} records</span>
       <div className="flex gap-2">
         <button
           disabled={page <= 1}
           onClick={() => state.setFilter("page", page - 1)}
-          className="rounded border px-3 py-1 disabled:opacity-40"
+          className="min-h-11 min-w-11 rounded border px-3 py-1 disabled:opacity-40"
         >
           Previous
         </button>
@@ -449,11 +480,11 @@ function Pager({ state }) {
         <button
           disabled={page * 25 >= state.total}
           onClick={() => state.setFilter("page", page + 1)}
-          className="rounded border px-3 py-1 disabled:opacity-40"
+          className="min-h-11 min-w-11 rounded border px-3 py-1 disabled:opacity-40"
         >
           Next
         </button>
       </div>
-    </div>
+    </nav>
   );
 }

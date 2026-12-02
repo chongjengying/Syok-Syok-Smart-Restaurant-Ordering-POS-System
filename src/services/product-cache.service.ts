@@ -17,6 +17,7 @@ type CacheListener = (entry: ProductCacheEntry | null) => void;
 const listeners = new Set<CacheListener>();
 let cacheEntry: ProductCacheEntry | null = readStoredEntry();
 let pendingRefresh: Promise<Product[]> | null = null;
+let cacheGeneration = 0;
 
 function storageAvailable(): boolean {
   return typeof globalThis.sessionStorage !== 'undefined';
@@ -95,23 +96,30 @@ export function refreshProductCache(loader: ProductLoader, force = false): Promi
   if (!force && cacheEntry && !isProductCacheStale(cacheEntry)) {
     return Promise.resolve(cacheEntry.products);
   }
-  if (pendingRefresh) return pendingRefresh;
-
-  pendingRefresh = loader()
+  if (pendingRefresh && !force) return pendingRefresh;
+  // A forced refresh must observe changes that could have happened after an
+  // earlier request started. Older requests can finish but cannot publish.
+  if (force) cacheGeneration++;
+  const generation = cacheGeneration;
+  const request = Promise.resolve().then(loader)
     .then((products) => {
-      cacheEntry = { products, fetchedAt: Date.now() };
-      persist(cacheEntry);
-      publish(cacheEntry);
+      if (generation === cacheGeneration) {
+        cacheEntry = { products, fetchedAt: Date.now() };
+        persist(cacheEntry);
+        publish(cacheEntry);
+      }
       return products;
     })
     .finally(() => {
-      pendingRefresh = null;
+      if (pendingRefresh === request) pendingRefresh = null;
     });
-
-  return pendingRefresh;
+  pendingRefresh = request;
+  return request;
 }
 
 export function invalidateProductCache(): void {
+  cacheGeneration++;
+  pendingRefresh = null;
   if (!cacheEntry) return;
   cacheEntry = { ...cacheEntry, fetchedAt: 0 };
   persist(cacheEntry);
@@ -119,6 +127,8 @@ export function invalidateProductCache(): void {
 }
 
 export function clearProductCache(): void {
+  cacheGeneration++;
+  pendingRefresh = null;
   cacheEntry = null;
   if (storageAvailable()) {
     try {

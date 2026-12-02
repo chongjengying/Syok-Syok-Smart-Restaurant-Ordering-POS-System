@@ -30,7 +30,7 @@ export function buildReportSummary(reportId, rows, databaseSummary = {}) {
     { label: reportId === 'product-sales' ? 'Products Sold' : 'Categories', value: rows.length, type: 'number' },
     { label: 'Quantity Sold', value: sum(rows, 'quantity_sold'), type: 'number' },
     { label: 'Gross Sales', value: sum(rows, 'gross_sales'), type: 'currency' },
-    { label: 'Net Sales', value: sum(rows, 'net_sales') || sum(rows, 'gross_sales'), type: 'currency' },
+    { label: 'Net Sales', value: rows.reduce((total, row) => total + Number(row.net_sales ?? row.gross_sales ?? 0), 0), type: 'currency' },
   ];
   if (reportId === 'refunds') return [{ label: 'Refund Count', value: rows.length, type: 'number' }, { label: 'Total Refund', value: sum(rows, 'refund_amount'), type: 'currency' }];
   if (reportId === 'hourly-sales') return [{ label: 'Orders', value: sum(rows, 'order_count'), type: 'number' }, { label: 'Quantity', value: sum(rows, 'quantity_sold'), type: 'number' }, { label: 'Net Sales', value: sum(rows, 'net_sales'), type: 'currency' }];

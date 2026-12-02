@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Lock, Mail, Eye, EyeOff, ChefHat, AlertCircle, Loader2, ShieldCheck, User } from 'lucide-react';
-import { resendConfirmation, sendPasswordReset, signUp, signIn, updatePassword } from '../features/auth/authService';
+import { AUTH_ERROR_CODES, resendConfirmation, sendPasswordReset, signUp, signIn, updatePassword } from '../features/auth/authService';
 import { APP_VERSION } from '../config/appVersion';
 import { env } from '../config/env';
 import { useAuthConnection } from '../hooks/useAuthConnection';
@@ -12,6 +12,7 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
   const { status: connectionStatus } = useAuthConnection();
   const submitLock = useRef(false);
   const [isSignUp, setIsSignUp] = useState(false);
+  const [verificationPending, setVerificationPending] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,15 +38,20 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
       }
       submitLock.current = true;
       setIsLoading(true);
-      const { error: resetError } = await sendPasswordReset(email);
-      setIsLoading(false);
-      submitLock.current = false;
-      if (resetError) setError(resetError.message);
-      else setNotice(tr('passwordResetSent'));
+      try {
+        const { error: resetError } = await sendPasswordReset(email);
+        if (resetError) setError(resetError.message);
+        else setNotice(tr('passwordResetSent'));
+      } catch {
+        setError(tr('unexpectedRetry'));
+      } finally {
+        setIsLoading(false);
+        submitLock.current = false;
+      }
       return;
     }
 
-    if (!passwordRecovery && (!email.trim() || !password.trim())) {
+    if (!passwordRecovery && (!email.trim() || !password)) {
       setError(tr('loginRequired'));
       soundFx.playRemove();
       return;
@@ -57,7 +63,7 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
       return;
     }
 
-    if (password.length < 8) {
+    if ((isSignUp || passwordRecovery) && password.length < 8) {
       setError(tr('passwordLength'));
       soundFx.playRemove();
       return;
@@ -89,12 +95,19 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
         );
 
         if (authError) {
-          setError(authError.message);
+          setError(authError.code === AUTH_ERROR_CODES.ACCOUNT_EXISTS ? '' : authError.message);
+          if ([AUTH_ERROR_CODES.ACCOUNT_EXISTS, AUTH_ERROR_CODES.RATE_LIMITED].includes(authError.code)) {
+            setPassword('');
+            setConfirmPassword('');
+            setVerificationPending(true);
+          }
           soundFx.playRemove();
         } else {
           soundFx.playSuccess();
           if (!data?.session) {
-            setNotice(tr('accountCreated'));
+            setPassword('');
+            setConfirmPassword('');
+            setVerificationPending(true);
           }
         }
       } else {
@@ -216,15 +229,15 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
             </div>
 
             <h1 className="text-[22px] font-black tracking-[0.12em] text-white">
-              {passwordRecovery ? tr('resetPasswordTitle') : isForgotPassword ? tr('forgotPasswordTitle') : isSignUp ? tr('signupTitle') : mode === 'setup' ? 'POS TERMINAL SETUP' : mode === 'terminal' ? 'POS STAFF LOGIN' : 'Restaurant POS'}
+              {passwordRecovery ? tr('resetPasswordTitle') : verificationPending ? tr('verifyEmailTitle') : isForgotPassword ? tr('forgotPasswordTitle') : isSignUp ? 'Create your account' : mode === 'setup' ? 'POS TERMINAL SETUP' : mode === 'terminal' ? 'POS STAFF LOGIN' : 'Restaurant POS'}
             </h1>
             <p className="mt-1.5 text-xs font-medium text-gray-400">
-              {passwordRecovery ? tr('resetPasswordSubtitle') : isForgotPassword ? tr('forgotPasswordSubtitle') : isSignUp ? tr('signupSubtitle') : mode === 'setup' ? 'Enter the terminal account before entering the activation code' : mode === 'terminal' ? 'Sign in with the registered terminal account' : 'Restaurant Management'}
+              {passwordRecovery ? tr('resetPasswordSubtitle') : verificationPending ? tr('verifyEmailSubtitle') : isForgotPassword ? tr('forgotPasswordSubtitle') : isSignUp ? 'Register to set up your company' : mode === 'setup' ? 'Enter the terminal account before entering the activation code' : mode === 'terminal' ? 'Sign in with the registered terminal account' : 'Restaurant Management'}
             </p>
           </div>
 
           {/* Tab Selection */}
-          {!passwordRecovery && !isForgotPassword && mode !== 'terminal' && <div className="flex border-b border-white/[0.08] mb-6">
+          {!verificationPending && !passwordRecovery && !isForgotPassword && mode !== 'terminal' && <div className="flex border-b border-white/[0.08] mb-6">
             <button
               type="button"
               onClick={() => {
@@ -260,7 +273,26 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
           </div>}
 
           {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {verificationPending && !passwordRecovery ? <div className="space-y-4">
+            <div className="rounded-2xl border border-[#D4AF37]/20 bg-[#D4AF37]/[0.06] p-4 text-sm text-gray-200">
+              <p className="font-bold text-[#D4AF37]">{tr('verifyEmailRequired')}</p>
+              <p className="mt-2">{tr('verifyEmailInstructions')}</p>
+              <p className="mt-2 break-all font-semibold text-white">{email.trim().toLowerCase()}</p>
+            </div>
+            {error && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
+            {notice && <p role="status" className="rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">{notice}</p>}
+            <button type="button" disabled={isLoading} onClick={async () => {
+              if (submitLock.current) return;
+              submitLock.current = true; setIsLoading(true); setError(''); setNotice('');
+              try {
+                const result = await resendConfirmation(email);
+                if (result.error) setError(result.error.message); else setNotice(tr('verificationResent'));
+              } catch { setError(tr('unexpectedRetry')); }
+              finally { submitLock.current = false; setIsLoading(false); }
+            }} className="w-full rounded-xl border border-white/20 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{isLoading ? tr('sending') : tr('resendConfirmation')}</button>
+            <button type="button" onClick={() => { setVerificationPending(false); setIsSignUp(false); setError(''); setNotice(''); }} className="w-full rounded-xl bg-[#D4AF37] px-4 py-3 text-sm font-bold text-black">{tr('continueToSignIn')}</button>
+            <button type="button" onClick={() => { setVerificationPending(false); setIsSignUp(true); setError(''); setNotice(''); }} className="w-full text-xs font-semibold text-gray-400">{tr('useAnotherEmail')}</button>
+          </div> : <form onSubmit={handleSubmit} className="space-y-4">
             {/* Full Name Field (Sign Up Only) */}
             {isSignUp && !passwordRecovery && !isForgotPassword && (
               <div className="relative group">
@@ -448,7 +480,7 @@ export default function AuthScreen({ lang = 'en', setLang, enabledLanguages = SU
                 {tr('resendConfirmation')}
               </button>
             )}
-          </form>
+          </form>}
 
           <div className="mt-6 border-t border-white/[0.08] pt-5 text-center">
             <p className={`text-[10px] font-black tracking-[0.22em] ${env.appEnv === 'production' ? 'text-red-400' : 'text-amber-400'}`}>

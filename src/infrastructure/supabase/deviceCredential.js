@@ -1,7 +1,11 @@
 const deviceKey = 'pos.registered-device.v1';
 const credentialKey = 'pos.device-credential.v1';
+const registrationKey = 'pos.terminal.credential.v1';
 export function getDeviceCredential() {
   return globalThis.localStorage?.getItem(credentialKey) || '';
+}
+export function hasSavedTerminalRegistration() {
+  return Boolean(getDeviceCredential() || globalThis.localStorage?.getItem(registrationKey));
 }
 export function storeDeviceCredential(credential) {
   if (typeof credential !== 'string' || credential.length < 32) throw new Error('Invalid terminal credential.');
@@ -10,7 +14,7 @@ export function storeDeviceCredential(credential) {
 export function clearDeviceCredential() {
   globalThis.localStorage?.removeItem(credentialKey);
   globalThis.localStorage?.removeItem(deviceKey);
-  globalThis.localStorage?.removeItem('pos.terminal.credential.v1');
+  globalThis.localStorage?.removeItem(registrationKey);
 }
 export function deviceProofHeaders() {
   const proof = getDeviceCredential();

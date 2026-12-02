@@ -247,20 +247,13 @@ Deno.serve(async (request) => {
           })).filter((order) => order.order_items.length > 0),
         });
       }
-      if (!(await hasPermission('order.view'))) {
-        return jsonResponse(403, { error: 'Kitchen or manager access is required.' });
-      }
-      const { data, error, count } = await supabase
-        .from('orders')
-        .select('*, restaurant_tables(table_number, table_name, area), order_item_batches!inner(*), order_items!inner(*, products(id, product_name), order_item_options(*))', { count: 'exact' })
-        .in('payment_status', ['UNPAID', 'PARTIALLY_PAID', 'PAID'])
-        .in('status', ['CONFIRMED', 'PREPARING', 'READY', 'SERVED', 'COMPLETED'])
-        .in('order_item_batches.status', ['PENDING', 'PREPARING', 'READY'])
-        .in('order_items.item_status', ['SUBMITTED', 'PREPARING', 'READY'])
-        .order('created_at')
-        .range(from, to);
-      if (error) return jsonResponse(500, { error: 'Unable to load the kitchen queue.' });
-      return jsonResponse(200, { data: { rows: data || [], total: count || 0, page, pageSize } });
+      const { data, error } = await supabase.rpc('get_pos_kitchen_queue', {
+        p_page: page, p_page_size: pageSize,
+      });
+      if (error) return jsonResponse(error.code === '42501' ? 403 : 500, {
+        error: error.code === '42501' ? 'Kitchen or manager access is required.' : 'Unable to load the kitchen queue.',
+      });
+      return jsonResponse(200, { data });
     }
     const [orderResult, historyResult] = await Promise.all([
       supabase
@@ -537,7 +530,7 @@ Deno.serve(async (request) => {
       });
       if (error) {
         const code = error.message.match(/[A-Z][A-Z_]+/)?.[0] || 'DRAFT_SAVE_FAILED';
-        return jsonResponse(code === 'ORDER_NOT_FOUND' ? 404 : 409, { error: code.replaceAll('_', ' ').toLowerCase(), code });
+        return jsonResponse(code === 'ORDER_NOT_FOUND' ? 404 : ['INSUFFICIENT_STOCK', 'PRODUCT_NOT_AVAILABLE', 'PRODUCT_NOT_AVAILABLE_AT_BRANCH', 'PRODUCT_SOLD_OUT', 'CATEGORY_NOT_AVAILABLE', 'OPTION_NOT_AVAILABLE', 'INVALID_MODIFIER_CONFIGURATION', 'INVALID_OPTION_SELECTION_COUNT'].includes(code) ? 422 : 409, { error: code.replaceAll('_', ' ').toLowerCase(), code });
       }
       return jsonResponse(200, { data });
     }
@@ -548,31 +541,12 @@ Deno.serve(async (request) => {
       const { data, error } = await supabase.rpc('submit_pos_order', { p_order_id: orderId, p_idempotency_key: key });
       if (error) {
         const code = error.message.match(/[A-Z][A-Z_]+/)?.[0] || 'ORDER_SUBMIT_FAILED';
-        return jsonResponse(['PRODUCT_NOT_AVAILABLE', 'OPTION_NOT_AVAILABLE'].includes(code) ? 422 : 409, { error: code.replaceAll('_', ' ').toLowerCase(), code });
+        return jsonResponse(['PRODUCT_NOT_AVAILABLE', 'PRODUCT_NOT_AVAILABLE_AT_BRANCH', 'PRODUCT_SOLD_OUT', 'CATEGORY_NOT_AVAILABLE', 'OPTION_NOT_AVAILABLE', 'INVALID_MODIFIER_CONFIGURATION', 'INSUFFICIENT_STOCK'].includes(code) ? 422 : 409, { error: code.replaceAll('_', ' ').toLowerCase(), code });
       }
       return jsonResponse(200, { data });
     }
     if (orderAction !== 'items') return jsonResponse(404, { error: 'Order resource was not found.' });
-    const validation = validateAppendOrder(body);
-    if (validation.error) return jsonResponse(400, { error: validation.error, code: validationErrorCode(validation.error) });
-    const { data, error } = await supabase.rpc('append_pos_order_items', {
-      p_order_id: orderId,
-      p_items: validation.data.items,
-      p_idempotency_key: validation.data.idempotencyKey,
-    });
-    if (error) {
-      const message = error.message || 'Unable to append order items.';
-      const code = message.match(/[A-Z][A-Z_]+/)?.[0] || 'ORDER_APPEND_FAILED';
-      const statusCode = code === 'ORDER_NOT_FOUND'
-        ? 404
-        : ['ORDER_NOT_ACTIVE', 'ORDER_ALREADY_PAID', 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST'].includes(code)
-          ? 409
-          : ['PRODUCT_NOT_AVAILABLE', 'INVALID_OPTION_IDS', 'INVALID_OR_DUPLICATE_OPTIONS', 'INVALID_OPTION_SELECTION_COUNT'].includes(code)
-            ? 422
-            : 400;
-      return jsonResponse(statusCode, { error: code.replaceAll('_', ' ').toLowerCase(), code });
-    }
-    return jsonResponse(201, { data });
+    return jsonResponse(410, { error: 'This legacy add-items endpoint is unavailable. Open the order draft and submit the new items.', code: 'LEGACY_ORDER_APPEND_UNAVAILABLE' });
   }
 
   if (body && typeof body === 'object' && !Array.isArray(body) && (body as Record<string, unknown>).draft === true) {
@@ -613,10 +587,10 @@ Deno.serve(async (request) => {
     if (['INSUFFICIENT_PERMISSION', 'ACTIVE_STAFF_SESSION_REQUIRED'].includes(code)) {
       return jsonResponse(403, { error: 'An active, authorized staff session is required.', code });
     }
-    if (['TABLE_NOT_AVAILABLE', 'ACTIVE_ORDER_EXISTS', 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST'].includes(code)) {
+    if (['TABLE_NOT_AVAILABLE', 'ACTIVE_ORDER_EXISTS', 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST', 'MENU_PRICE_CHANGED'].includes(code)) {
       return jsonResponse(409, { error: code.replaceAll('_', ' ').toLowerCase(), code });
     }
-    if (['INVALID_TABLE_ID', 'PRODUCT_NOT_AVAILABLE', 'INVALID_OPTION_IDS', 'INVALID_OR_DUPLICATE_OPTIONS', 'INVALID_OPTION_SELECTION_COUNT'].includes(code)) {
+    if (['INVALID_TABLE_ID', 'PRODUCT_NOT_AVAILABLE', 'PRODUCT_NOT_AVAILABLE_AT_BRANCH', 'PRODUCT_SOLD_OUT', 'CATEGORY_NOT_AVAILABLE', 'OPTION_NOT_AVAILABLE', 'INVALID_MODIFIER_CONFIGURATION', 'INVALID_OPTION_IDS', 'INVALID_OR_DUPLICATE_OPTIONS', 'INVALID_OPTION_SELECTION_COUNT', 'INSUFFICIENT_STOCK'].includes(code)) {
       return jsonResponse(422, { error: code.replaceAll('_', ' ').toLowerCase(), code });
     }
     if (['INVALID_ORDER_ITEMS', 'INVALID_ITEM_QUANTITY', 'UNSUPPORTED_PAYMENT_METHOD', 'INVALID_DINING_MODE', 'IDEMPOTENCY_KEY_REQUIRED'].includes(code)) {

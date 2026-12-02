@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Ban, Check, CheckCircle2, ChevronDown, Clock, Copy, Edit3, Ellipsis, Info, LogOut, MonitorSmartphone, Plus, RotateCcw, Search, Settings2, ShieldAlert, Unplug, UserRound, Wifi, X } from "lucide-react";
 import {
   changeTerminalStatus,
@@ -19,6 +18,7 @@ import {
   subscribeToTerminalChanges,
 } from "../../services/organization.service";
 import { LEGACY_TERMINAL_TYPES, TERMINAL_TYPE_OPTIONS } from "../../domain/terminalTypes";
+import AccessibleDialog from './AccessibleDialog';
 import TerminalStaffAccessEditor from './TerminalStaffAccessEditor';
 
 const blank = { code: "", name: "", branchId: "", type: "CASHIER" };
@@ -28,12 +28,16 @@ const terminalTypeLabel = (value) =>
 const terminalErrorMessage = (error, fallback = "Unable to complete terminal action.") => {
   const message = String(error?.message || error || "");
   if (message.includes('ACTIVE_SHIFT_DEVICE_CHANGE_BLOCKED')) return 'Close or reconcile the open shift before changing the device.';
+  if (message.includes("TERMINAL_HAS_OPEN_SHIFT")) return "Close and reconcile the open shift before moving this terminal.";
+  if (message.includes("pos_terminals_branch_id_terminal_code_key")) return "The destination branch already has a terminal with this code.";
+  if (message.includes("INVALID_BRANCH")) return "Choose an active branch you can manage in this company.";
+  if (message.includes("TERMINAL_RETIRED")) return "This terminal is retired.";
   if (message.includes("STAFF_BRANCH_ACCESS_DENIED")) return "Selected staff must be active and assigned to this terminal's outlet.";
   if (message.includes("TERMINAL_STAFF_REQUIRED")) return "Select at least one staff member for this terminal.";
   if (message.includes("TERMINAL_ROLE_REQUIRED")) return "Select at least one role for this terminal.";
   if (message.includes("STAFF_TERMINAL_ACCESS_DENIED")) return "This staff member is not allowed to use this terminal.";
   if (message.includes("TERMINAL_NOT_FOUND")) return "This terminal is no longer available in your company or outlet.";
-  if (message.includes("INSUFFICIENT_PERMISSION")) return "You do not have permission to manage terminal staff access.";
+  if (message.includes("INSUFFICIENT_PERMISSION")) return "You do not have permission for this terminal action.";
   if (message.includes("TERMINAL_ALREADY_BOUND")) return "This terminal is already bound to an active device.";
   if (message.includes("ACTIVATION_CODE_ALREADY_ISSUED")) return "A valid activation code already exists. Use that code or choose Generate new code after it expires.";
   if (message.includes("INVALID_TERMINAL_TYPE")) return "Select a supported terminal type.";
@@ -43,30 +47,32 @@ const terminalErrorMessage = (error, fallback = "Unable to complete terminal act
 };
 
 function Modal({ title, children, onClose, wide = false }) {
-  const content = (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm sm:p-6">
-      <div className={`relative z-10 w-full ${wide ? "max-w-3xl" : "max-w-lg"}`}>
+  const titleId = useId();
+  return (
+    <AccessibleDialog
+      labelledBy={titleId}
+      onClose={onClose}
+      className={wide ? "max-w-3xl" : "max-w-lg"}
+      panelClassName="rounded-3xl bg-white shadow-2xl"
+      dismissOnBackdrop={false}
+    >
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-8 sm:py-5">
+        <h2 id={titleId} className="min-w-0 text-lg font-black tracking-tight text-slate-950 [overflow-wrap:anywhere] sm:text-xl">{title}</h2>
         <button
           type="button"
           onClick={onClose}
-          className="absolute -right-3 -top-3 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-lg transition hover:bg-slate-950 hover:text-white"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-950 hover:text-white"
           aria-label="Close"
         >
           <X size={22} />
         </button>
-        <div className="max-h-[90vh] overflow-y-auto rounded-[24px] border border-slate-200 bg-white shadow-[0_24px_80px_rgba(15,23,42,0.28)]">
-        <div className="relative flex items-start border-b border-slate-200 px-6 py-5 pr-14 sm:px-8 sm:pr-16">
-          <h3 className="text-xl font-black tracking-tight text-slate-950">{title}</h3>
-        </div>
-        <div className="px-6 py-6 sm:px-8">{children}</div>
-        </div>
       </div>
-    </div>
+      <div className="p-4 sm:px-8 sm:py-6">{children}</div>
+    </AccessibleDialog>
   );
-  return createPortal(content, document.body);
 }
 
-function ConfirmActionModal({ action, busy, onCancel, onConfirm, branchName, staffName, terminal }) {
+function ConfirmActionModal({ action, busy, error, onCancel, onConfirm, branchName, destination, staffName, terminal }) {
   const copy = {
     RESET: {
       title: "Reset POS device?",
@@ -85,6 +91,11 @@ function ConfirmActionModal({ action, busy, onCancel, onConfirm, branchName, sta
     },
     REPLACE: { title: 'Replace device?', description: 'The current device credential will be revoked and a new activation code generated. Close the shift first. Terminal staff access and history are preserved.', confirm: 'Replace device' },
     REACTIVATE: { title: 'Reactivate terminal?', description: 'Generate an activation code for a new device binding. Reconcile any open shift first.', confirm: 'Reactivate terminal' },
+    MOVE_BRANCH: {
+      title: "Move terminal to another branch?",
+      description: "Close any open shift first. Moving disconnects the device and ends staff sessions. Issue a fresh activation code for the destination branch after the move.",
+      confirm: "Move terminal",
+    },
     DISABLE: {
       title: "Disable terminal?",
       description: "This will immediately stop this terminal from being used for POS operations until an administrator enables it again.",
@@ -106,19 +117,22 @@ function ConfirmActionModal({ action, busy, onCancel, onConfirm, branchName, sta
       confirm: "Unlock terminal",
     },
   }[action] || {};
-  return <Modal title={copy.title} onClose={onCancel}>
-    <p className="text-sm leading-6 text-slate-600">{copy.description}</p>
+  return <AccessibleDialog title={copy.title} onClose={onCancel} dismissOnBackdrop={false} className="max-w-lg">
+    <h3 className="text-xl font-black text-slate-950">{copy.title}</h3>
+    <p className="mt-3 text-sm leading-6 text-slate-600">{copy.description}</p>
     <div className="mt-5 grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
       <div><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Terminal</p><p className="mt-1 font-bold text-slate-950">{terminal?.name || '—'}</p><p className="font-mono text-xs text-slate-500">{terminal?.terminal_code || ''}</p></div>
       <div><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Branch</p><p className="mt-1 font-bold text-slate-950">{branchName}</p></div>
-      <div><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Current staff</p><p className="mt-1 font-bold text-slate-950">{staffName || "No active staff"}</p></div>
+      {destination && <div><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Destination branch</p><p className="mt-1 font-bold text-slate-950">{destination.name}</p></div>}
+      {staffName && <div><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Current staff</p><p className="mt-1 font-bold text-slate-950">{staffName}</p></div>}
     </div>
     {action === "DISABLE" && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-black">What happens next</p><ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5"><li>Active staff and device sessions on this terminal are ended.</li><li>New staff sign-ins, shifts, and sales from this terminal are blocked.</li><li>The terminal can be enabled again by an authorized administrator.</li><li>Existing orders, shifts, and audit history are retained.</li></ul></div>}
+    {error && <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
     <div className="mt-6 flex justify-end gap-3">
       <button type="button" disabled={busy} onClick={onCancel} className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-black text-slate-700">Cancel</button>
       <button type="button" disabled={busy} onClick={onConfirm} className="rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white disabled:cursor-wait disabled:opacity-60">{busy ? "Processing…" : copy.confirm}</button>
     </div>
-  </Modal>;
+  </AccessibleDialog>;
 }
 
 export default function TerminalManagement({
@@ -136,12 +150,15 @@ export default function TerminalManagement({
   const [error, setError] = useState("");
   const [_message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionInFlight = useRef(false);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
+  const [moveToBranchId, setMoveToBranchId] = useState("");
   const [activation, setActivation] = useState(null);
   const [copied, setCopied] = useState(false);
   const [activationSeconds, setActivationSeconds] = useState(0);
   const [selectedTerminalId, setSelectedTerminalId] = useState("");
+  const [detailRevision, setDetailRevision] = useState(0);
   const [deviceAssignments, setDeviceAssignments] = useState([]);
   const [deviceAssignmentsLoading, setDeviceAssignmentsLoading] = useState(false);
   const [terminalAudit, setTerminalAudit] = useState([]);
@@ -164,13 +181,13 @@ export default function TerminalManagement({
       }).catch(cause => { if (active) setShiftActivityError(cause.message); });
     }
     return () => { active = false; };
-  }, [selectedTerminalId, canViewShifts, terminalAudit]);
+  }, [selectedTerminalId, canViewShifts, detailRevision]);
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [rowMenuId, setRowMenuId] = useState("");
   const [confirmAction, setConfirmAction] = useState(null);
   const [actionInfo, setActionInfo] = useState("");
   useEffect(() => {
-    if (!actionMenuOpen && !actionInfo) return undefined;
+    if (!actionMenuOpen && !actionInfo && !rowMenuId) return undefined;
     const closePopovers = (event) => {
       if (!event.target.closest("[data-terminal-popover]")) {
         setActionMenuOpen(false);
@@ -180,7 +197,7 @@ export default function TerminalManagement({
     };
     document.addEventListener("pointerdown", closePopovers);
     return () => document.removeEventListener("pointerdown", closePopovers);
-  }, [actionInfo, actionMenuOpen]);
+  }, [actionInfo, actionMenuOpen, rowMenuId]);
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -231,14 +248,15 @@ export default function TerminalManagement({
       unsubscribe();
     };
   }, [branchId]);
-  const run = async (operation, success, fallback = null) => {
-    if (busy) return;
+  const run = async (operation, success, onSuccess) => {
+    if (busy || actionInFlight.current) return;
+    actionInFlight.current = true;
     setBusy(true);
     setError("");
     try {
       const result = await operation();
       if (result.error) throw result.error;
-      const changed = result.data?.data || result.data || fallback;
+      const changed = result.data?.data || result.data;
       if (changed?.id)
         setRows((current) =>
           current.some((row) => row.id === changed.id)
@@ -247,19 +265,18 @@ export default function TerminalManagement({
               )
             : [changed, ...current],
         );
-      const refreshed = await listTerminals(branchId);
-      if (!refreshed.error) setRows(refreshed.data || []);
-      if (selectedTerminalId) {
-        const session = await getTerminalStaffSession(selectedTerminalId);
-        setActiveStaffSession(session.error ? null : session.data || null);
-      }
+      setDetailRevision((value) => value + 1);
+      onSuccess?.(changed);
       setMessage(success);
       globalThis.dispatchEvent?.(new CustomEvent("admin-toast", { detail: { message: success } }));
+      const [refreshed] = await Promise.allSettled([listTerminals(branchId)]);
+      if (refreshed.status === "fulfilled" && !refreshed.value.error) setRows(refreshed.value.data || []);
     } catch (cause) {
       const notice = terminalErrorMessage(cause);
       setError(notice);
       globalThis.dispatchEvent?.(new CustomEvent("admin-toast", { detail: { message: notice, tone: "error" } }));
     } finally {
+      actionInFlight.current = false;
       setBusy(false);
     }
   };
@@ -300,6 +317,34 @@ export default function TerminalManagement({
   const selectedTerminal = rows.find(
     (terminal) => terminal.id === selectedTerminalId,
   );
+  const editingTerminal = form.id ? rows.find((terminal) => terminal.id === form.id) : null;
+  const moveBranches = (terminal) => {
+    if (!terminal || ["RETIRED", "ARCHIVED"].includes(terminal.status)) return [];
+    return branches.filter((branch) => branch.status === "ACTIVE" &&
+      branch.company_id === terminal.company_id && branch.id !== terminal.branch_id);
+  };
+  const destinationBranches = moveBranches(editingTerminal);
+  const editBranches = form.id
+    ? branches.filter((branch) => branch.id === form.branchId || destinationBranches.includes(branch))
+    : branches;
+  let branchHint = "No other active branch is available for this terminal. Add another branch or check your branch access.";
+  if (["RETIRED", "ARCHIVED"].includes(editingTerminal?.status)) {
+    branchHint = "This terminal is retired.";
+  } else if (moveToBranchId) {
+    branchHint = branchId
+      ? "After the move, open the terminal at the destination to edit other settings."
+      : "Move the terminal first, then save any other edits.";
+  } else if (destinationBranches.length) {
+    branchHint = "Choose another branch to review the move.";
+  }
+  const canSaveTerminal = form.staffAccess &&
+    (form.staffAccess.accessMode !== "SELECTED_STAFF" || form.staffAccess.staffIds.length > 0);
+  let editorAction = form.id ? "Save changes" : "Create terminal";
+  if (moveToBranchId) editorAction = "Review branch move";
+  else if (busy) editorAction = form.id ? "Saving…" : "Creating…";
+  const hasRegisteredDevice = selectedTerminal?.registration_status === "REGISTERED";
+  const currentDevice = hasRegisteredDevice ? deviceAssignments.find((item) => item.status === "ACTIVE") : null;
+  const currentStaffName = hasRegisteredDevice ? activeStaffSession?.profiles?.name : undefined;
   useEffect(() => {
     if (!selectedTerminalId) {
       setTerminalAudit([]);
@@ -315,7 +360,7 @@ export default function TerminalManagement({
       setTerminalAuditLoading(false);
     });
     return () => { active = false; };
-  }, [selectedTerminalId]);
+  }, [selectedTerminalId, detailRevision]);
   useEffect(() => {
     if (!selectedTerminalId) return undefined;
     let active = true;
@@ -326,7 +371,7 @@ export default function TerminalManagement({
       setStaffSessionLoading(false);
     });
     return () => { active = false; };
-  }, [selectedTerminalId, terminalAudit]);
+  }, [selectedTerminalId, detailRevision]);
   useEffect(() => {
     if (!selectedTerminalId) {
       setDeviceAssignments([]);
@@ -341,7 +386,7 @@ export default function TerminalManagement({
       setDeviceAssignmentsLoading(false);
     });
     return () => { active = false; };
-  }, [selectedTerminalId]);
+  }, [selectedTerminalId, detailRevision]);
   const branchName = (terminal) =>
     branches.find((branch) => branch.id === terminal?.branch_id)?.name ||
     branches.find((branch) => branch.id === terminal?.branch_id)?.code ||
@@ -382,51 +427,63 @@ export default function TerminalManagement({
       void issueActivationCode(terminal, true);
     }
   };
-  const resetTerminalDevice = (terminal) => {
-    if (busy) return;
-    void run(
-      () => resetPosDevice(terminal.id),
-      "POS device reset successfully. The device must be activated again.",
-    );
-  };
-  const forceStaffLogout = (terminal) => {
-    if (busy) return;
-    void run(
-      () => forceTerminalStaffLogout(terminal.id),
-      "Staff signed out successfully.",
-    );
-  };
-  const requestAction = (action, terminal) => {
+  const requestAction = (action, terminal, destination = null) => {
+    if (busy || actionInFlight.current) return;
     const required = ['RESET','REVOKE','REPLACE','DISABLE'].includes(action) ? 'terminal.deactivate' : 'terminal.update';
     if (!permissions.includes(required)) { setError('You do not have permission for this terminal action.'); return; }
+    setError("");
+    setRowMenuId("");
     setActionMenuOpen(false);
-    setConfirmAction({ action, terminal });
+    setActionInfo("");
+    setConfirmAction({ action, terminal, destination });
   };
-  const confirmTerminalAction = async () => {
-    const action = confirmAction?.action;
-    const terminal = confirmAction?.terminal;
-    if (!action || !terminal || busy) return;
-    setConfirmAction(null);
-    if (action === "RESET") return resetTerminalDevice(terminal);
-    if (action === 'REPLACE' || action === 'REACTIVATE') {
-      setBusy(true); setError('');
-      try {
-        const result = await manageTerminalDevice(terminal.id, action);
-        if (result.error) throw result.error;
-        setActivation(result.data);
-        const refreshed = await listTerminals(branchId);
-        if (refreshed.error) throw refreshed.error;
-        setRows(refreshed.data || []);
-      } catch (cause) { setError(terminalErrorMessage(cause)); }
-      finally { setBusy(false); }
+  const requestBranchMove = (terminal, destinationId) => {
+    const destination = moveBranches(terminal).find((branch) => branch.id === destinationId);
+    if (!destination) {
+      setError("Choose an active destination branch for this terminal.");
       return;
     }
-    if (action === "FORCE_LOGOUT") return forceStaffLogout(terminal);
-    if (action === "REVOKE") return run(() => changeTerminalStatus(terminal.id, "REVOKE"), "Device access revoked successfully.");
-    if (action === "DISABLE") return run(() => changeTerminalStatus(terminal.id, "DEACTIVATE"), "Terminal disabled successfully.");
-    if (action === "ENABLE") return run(() => changeTerminalStatus(terminal.id, "ACTIVATE"), "Terminal enabled successfully.");
-    if (action === "LOCK") return run(() => changeTerminalStatus(terminal.id, "LOCK"), "Terminal locked successfully.");
-    if (action === "UNLOCK") return run(() => changeTerminalStatus(terminal.id, "UNLOCK"), "Terminal unlocked successfully.");
+    requestAction("MOVE_BRANCH", terminal, destination);
+  };
+  const confirmTerminalAction = async () => {
+    if (!confirmAction) return;
+    const { action, terminal, destination } = confirmAction;
+    const id = terminal.id;
+    const actions = {
+      RESET: [() => resetPosDevice(id), "Device unbound. A new activation code is required."],
+      FORCE_LOGOUT: [() => forceTerminalStaffLogout(id), "Staff signed out successfully."],
+      REVOKE: [() => changeTerminalStatus(id, "REVOKE"), "Device access revoked successfully."],
+      REPLACE: [() => manageTerminalDevice(id, "REPLACE"), "Replacement activation code generated."],
+      REACTIVATE: [() => manageTerminalDevice(id, "REACTIVATE"), "Reactivation code generated."],
+      MOVE_BRANCH: [() => reassignTerminal(id, destination.id), `Terminal moved to ${destination?.name}. Issue a fresh activation code when ready.`],
+      DISABLE: [() => changeTerminalStatus(id, "DEACTIVATE"), "Terminal disabled successfully."],
+      ENABLE: [() => changeTerminalStatus(id, "ACTIVATE"), "Terminal enabled successfully."],
+      LOCK: [() => changeTerminalStatus(id, "LOCK"), "Terminal locked successfully."],
+      UNLOCK: [() => changeTerminalStatus(id, "UNLOCK"), "Terminal unlocked successfully."],
+    };
+    const [operation, success] = actions[action];
+    await run(operation, success, (result) => {
+      setConfirmAction(null);
+      if (action === "REPLACE" || action === "REACTIVATE") setActivation(result);
+      if (action === "MOVE_BRANCH") {
+        setMoveToBranchId("");
+        if (branchId) {
+          setRows((current) => current.filter((row) => row.id !== id));
+          setSelectedTerminalId("");
+          setAddOpen(false);
+        } else {
+          setBranchFilter((current) => current === terminal.branch_id ? destination.id : current);
+          if (addOpen && form.id === id) {
+            setForm((current) => ({ ...current, branchId: destination.id, staffAccess: null }));
+          }
+        }
+      }
+    });
+  };
+  const cancelTerminalAction = () => {
+    if (busy || actionInFlight.current) return;
+    setConfirmAction(null);
+    setError("");
   };
   useEffect(() => {
     if (!activation) return undefined;
@@ -471,26 +528,58 @@ export default function TerminalManagement({
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
   };
-  const createTerminal = async (event) => {
+  const openEditor = (terminal) => {
+    if (busy || actionInFlight.current) return;
+    setRowMenuId("");
+    setMoveToBranchId("");
+    setError("");
+    setForm({ id: terminal.id, code: terminal.terminal_code, name: terminal.name, branchId: terminal.branch_id, type: terminal.terminal_type });
+    setAddOpen(true);
+  };
+  const closeEditor = () => {
+    if (busy || actionInFlight.current) return;
+    setAddOpen(false);
+    setMoveToBranchId("");
+    setError("");
+  };
+  const submitTerminal = async (event) => {
     event.preventDefault();
+    if (busy || actionInFlight.current) return;
+    if (moveToBranchId) {
+      requestBranchMove(editingTerminal, moveToBranchId);
+      return;
+    }
+    actionInFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      if (!form.staffAccess || (form.staffAccess.accessMode === 'SELECTED_STAFF' && !form.staffAccess.staffIds.length)) throw new Error('Load staff access and select at least one staff member for Selected Staff mode.');
+      if (!canSaveTerminal) throw new Error('Load staff access and select at least one staff member for Selected Staff mode.');
       const saved = await saveTerminalWithAccess(form);
       if (saved.error) throw saved.error;
       const terminal = saved.data?.data || saved.data;
       if (!terminal?.id)
         throw new Error("Terminal was created but its ID was not returned.");
-      const code = form.id ? null : await createTerminalActivationCode(terminal.id);
-      if (code?.error) throw code.error;
       setRows((current) => [
         terminal,
         ...current.filter((row) => row.id !== terminal.id),
       ]);
-      if (code?.data) setActivation(code.data);
       setAddOpen(false);
       setForm({ ...blank, branchId: branchId || branches[0]?.id || "" });
+      if (!form.id) {
+        let code;
+        try {
+          code = await createTerminalActivationCode(terminal.id);
+        } catch {
+          code = null;
+        }
+        if (!code || code.error || !code.data) {
+          const message = "Terminal created, but its activation code could not be generated. Select Activate on the terminal to try again.";
+          setError(message);
+          globalThis.dispatchEvent?.(new CustomEvent("admin-toast", { detail: { message, tone: "error" } }));
+          return;
+        }
+        setActivation(code.data);
+      }
       const message = form.id ? "Terminal updated successfully." : "Terminal created successfully.";
       setMessage(message);
       globalThis.dispatchEvent?.(new CustomEvent("admin-toast", { detail: { message } }));
@@ -516,6 +605,7 @@ export default function TerminalManagement({
       setError(friendly);
       globalThis.dispatchEvent?.(new CustomEvent("admin-toast", { detail: { message: friendly, tone: "error" } }));
     } finally {
+      actionInFlight.current = false;
       setBusy(false);
     }
   };
@@ -546,7 +636,7 @@ export default function TerminalManagement({
             <p className="truncate text-sm font-bold text-slate-700">Terminal details and device access</p>
           </div>
         </div>
-        <div className="flex items-center gap-2"><button type="button" disabled={!permissions.includes("terminal.update")} onClick={() => { setForm({ id: selectedTerminal.id, code: selectedTerminal.terminal_code, name: selectedTerminal.name, branchId: selectedTerminal.branch_id, type: selectedTerminal.terminal_type }); setAddOpen(true); }} className="rounded-lg border px-3 py-2 text-xs font-black">Edit</button><span className={`flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wide ${selectedTerminal.status === "ACTIVE" ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}`}>
+        <div className="flex items-center gap-2"><button type="button" disabled={busy || !permissions.includes("terminal.update")} onClick={() => openEditor(selectedTerminal)} className="rounded-lg border px-3 py-2 text-xs font-black">Edit</button><span className={`flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wide ${selectedTerminal.status === "ACTIVE" ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}`}>
           <span className="h-2 w-2 rounded-full bg-current" />{selectedTerminal.status === "ACTIVE" ? "Active" : "Disabled"}
         </span></div>
       </div>
@@ -554,7 +644,7 @@ export default function TerminalManagement({
         {[
           ["Terminal status", selectedTerminal.status === "ACTIVE" ? "Active" : "Disabled"],
           ["Device", selectedTerminal.registration_status === "REGISTERED" ? "Connected" : selectedTerminal.registration_status === "REVOKED" ? "Revoked" : "Not connected"],
-          ["Staff session", staffSessionLoading ? "Checking…" : activeStaffSession?.profiles?.name || "No staff signed in"],
+          ["Staff session", hasRegisteredDevice && staffSessionLoading ? "Checking…" : currentStaffName || "No staff signed in"],
           ["Last seen", formatDate(selectedTerminal.last_seen_at)],
           ["Branch", branchName(selectedTerminal)],
           ["Terminal code", selectedTerminal.terminal_code],
@@ -606,8 +696,8 @@ export default function TerminalManagement({
           <MonitorSmartphone className="text-slate-400" size={19} />
         </div>
         <div className="mt-4 grid gap-3 md:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-white px-3 py-3"><div className="flex items-center gap-2 text-xs font-bold text-slate-500"><Wifi size={15} className={selectedTerminal.registration_status === "REGISTERED" ? "text-emerald-600" : "text-slate-400"}/>Current device</div><strong className="mt-2 block truncate text-sm text-slate-950">{deviceAssignments.find(item => item.status === "ACTIVE")?.device_name || (selectedTerminal.registration_status === "REGISTERED" ? "Connected" : "Unbound")}</strong><p className="mt-1 text-xs text-slate-500">{deviceAssignments.find(item => item.status === "ACTIVE")?.device_suffix}</p><p className="mt-1 text-xs text-slate-500">Activated {formatDate(selectedTerminal.registered_at)}</p></div>
-          <div className="rounded-xl border border-slate-200 bg-white px-3 py-3"><div className="flex items-center gap-2 text-xs font-bold text-slate-500"><UserRound size={15} className={activeStaffSession ? "text-emerald-600" : "text-slate-400"}/>Staff session</div><strong className="mt-2 block truncate text-sm text-slate-950">{activeStaffSession?.profiles?.name || "No staff signed in"}</strong></div>
+          <div className="rounded-xl border border-slate-200 bg-white px-3 py-3"><div className="flex items-center gap-2 text-xs font-bold text-slate-500"><Wifi size={15} className={hasRegisteredDevice ? "text-emerald-600" : "text-slate-400"}/>Current device</div><strong className="mt-2 block truncate text-sm text-slate-950">{currentDevice?.device_name || (hasRegisteredDevice ? "Connected" : "Unbound")}</strong><p className="mt-1 text-xs text-slate-500">{currentDevice?.device_suffix}</p><p className="mt-1 text-xs text-slate-500">Activated {formatDate(selectedTerminal.registered_at)}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white px-3 py-3"><div className="flex items-center gap-2 text-xs font-bold text-slate-500"><UserRound size={15} className={currentStaffName ? "text-emerald-600" : "text-slate-400"}/>Staff session</div><strong className="mt-2 block truncate text-sm text-slate-950">{currentStaffName || "No staff signed in"}</strong></div>
           <div className="rounded-xl border border-slate-200 bg-white px-3 py-3"><div className="flex items-center gap-2 text-xs font-bold text-slate-500"><Clock size={15} className="text-slate-400"/>Last seen</div><strong className="mt-2 block truncate text-sm text-slate-950">{selectedTerminal.last_seen_at ? formatDate(selectedTerminal.last_seen_at) : "Never"}</strong></div>
         </div>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -631,7 +721,6 @@ export default function TerminalManagement({
           <div><strong className="block">{actionInfo === "REVOKE" ? "Revoke device" : actionInfo === "RESET" ? "Reset POS device" : actionInfo === "FORCE_LOGOUT" ? "Force staff logout" : "Disable terminal"}</strong>{actionInfo === "REVOKE" ? <p>Removes the current device binding and ends its staff sessions. The terminal is revoked; reconcile its open shift before reactivation at <code>/pos/setup</code>.</p> : actionInfo === "RESET" ? <p>Ends staff sessions, revokes the device session, removes the binding, invalidates old credentials, and clears the POS state. The terminal remains active, but the device must be activated again.</p> : actionInfo === "FORCE_LOGOUT" ? <p>Ends only the active staff session. The terminal stays active, the device stays connected, and the POS returns to staff sign-in.</p> : <p>Blocks the terminal, revokes its device and staff sessions, and prevents POS login or operations until an administrator enables it again.</p>}</div>
         </div>}
       </div>
-      {confirmAction && <ConfirmActionModal action={confirmAction.action} busy={busy} onCancel={() => setConfirmAction(null)} onConfirm={() => void confirmTerminalAction()} branchName={branchName(selectedTerminal)} staffName={activeStaffSession?.profiles?.name} terminal={selectedTerminal} />}
     </Modal>
   );
   return (
@@ -645,7 +734,10 @@ export default function TerminalManagement({
           {permissions.includes("terminal.create") && (
           <button
             type="button"
+            disabled={busy}
             onClick={() => {
+              setMoveToBranchId("");
+              setError("");
               setForm({
                 ...blank,
                 branchId: branchId || (branchFilter !== "ALL" ? branchFilter : branches[0]?.id) || "",
@@ -660,8 +752,8 @@ export default function TerminalManagement({
           )}
         </div>
       </header>
-      {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {error && !confirmAction && !addOpen && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         {[["Total Registered", rows.length, `${connectedBranches} locations`, "text-slate-950"], ["Online & Active", onlineCount, rows.length ? `${Math.round((onlineCount / rows.length) * 100)}% sync` : "0% sync", "text-emerald-700"], ["Pending Pairing", pendingCount, pendingCount ? "Action needed" : "Ready", "text-amber-700"], ["Needs Attention", attentionCount, attentionCount ? "Review required" : "All clear", "text-red-700"]].map(([label, value, note, color]) => <div key={label} className="rounded-xl border border-slate-200 bg-white px-4 py-3"><div className="flex items-center justify-between text-[10px] font-bold text-slate-500"><span>{label}</span><i className={`h-1.5 w-1.5 rounded-full ${color === "text-emerald-700" ? "bg-emerald-500" : color === "text-amber-700" ? "bg-amber-500" : color === "text-red-700" ? "bg-red-500" : "bg-slate-300"}`} /></div><div className="mt-1 flex items-end justify-between"><strong className={`text-2xl font-black ${color}`}>{value}</strong><span className="text-[10px] text-slate-400">{note}</span></div></div>)}
       </div>
       <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3">
@@ -719,7 +811,7 @@ export default function TerminalManagement({
       {loading ? (
         <p role="status">Loading terminals…</p>
       ) : (
-        <div className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="admin-terminal-list w-full rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="w-full table-fixed text-left text-sm">
             <colgroup>
               <col className="w-[27%]" />
@@ -753,7 +845,7 @@ export default function TerminalManagement({
                   role="button"
                   onClick={() => setSelectedTerminalId(terminal.id)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
+                    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                       event.preventDefault();
                       setSelectedTerminalId(terminal.id);
                     }
@@ -764,24 +856,38 @@ export default function TerminalManagement({
                   <td className="px-3 py-3.5">
                     <div className="flex min-w-0 items-center gap-2.5"><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${state(terminal) === "ONLINE" ? "bg-emerald-50 text-emerald-700" : state(terminal) === "PENDING ACTIVATION" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}><MonitorSmartphone size={17} /></span><span className="min-w-0"><strong className="block truncate text-[13px] font-bold text-slate-950" title={terminal.name}>{terminal.name}</strong><span className="mt-1 flex min-w-0 items-center gap-1 font-mono text-[10px] text-slate-400"><span className="truncate">#{terminal.terminal_code}</span><button type="button" aria-label={`Copy ${terminal.terminal_code}`} onClick={(event) => { event.stopPropagation(); void navigator.clipboard?.writeText(terminal.terminal_code); }} className="shrink-0 text-slate-400 hover:text-slate-900"><Copy size={11}/></button></span></span></div>
                   </td>
-                  <td className="px-3 py-3.5"><span className="block truncate text-xs font-semibold text-slate-800" title={branchName(terminal)}>{branchName(terminal)}</span><span className="mt-1 block truncate text-[10px] text-slate-400">{branches.find((branch) => branch.id === terminal.branch_id)?.code || "—"}</span></td>
-                  <td className="px-3 py-3.5"><span className={`inline-flex max-w-full truncate rounded-md px-2 py-1 text-[10px] font-bold ${terminal.terminal_type === "BAR" ? "bg-violet-50 text-violet-700" : terminal.terminal_type === "KDS" ? "bg-orange-50 text-orange-700" : "bg-blue-50 text-blue-700"}`}>{terminalTypeLabel(terminal.terminal_type)}</span></td>
-                  <td className="px-3 py-3.5">
+                  <td data-label="Branch" className="px-3 py-3.5"><span className="block truncate text-xs font-semibold text-slate-800" title={branchName(terminal)}>{branchName(terminal)}</span><span className="mt-1 block truncate text-[10px] text-slate-400">{branches.find((branch) => branch.id === terminal.branch_id)?.code || "—"}</span></td>
+                  <td data-label="Type" className="px-3 py-3.5"><span className={`inline-flex max-w-full truncate rounded-md px-2 py-1 text-[10px] font-bold ${terminal.terminal_type === "BAR" ? "bg-violet-50 text-violet-700" : terminal.terminal_type === "KDS" ? "bg-orange-50 text-orange-700" : "bg-blue-50 text-blue-700"}`}>{terminalTypeLabel(terminal.terminal_type)}</span></td>
+                  <td data-label="Status" className="px-3 py-3.5">
                     <span
                       className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[10px] font-bold ${state(terminal) === "ONLINE" || state(terminal) === "ACTIVE" ? "bg-emerald-50 text-emerald-700" : state(terminal) === "PENDING ACTIVATION" ? "bg-amber-50 text-amber-700" : state(terminal) === "REVOKED" || state(terminal) === "RETIRED" || state(terminal) === "OFFLINE" ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-600"}`}
                     >
                       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" /><span className="truncate">{operationalLabel(terminal)}</span>
                     </span>
                   </td>
-                  <td className="px-3 py-3.5 text-xs text-slate-500"><strong className="block truncate text-slate-700">{terminal.last_seen_at ? (Date.now() - new Date(terminal.last_seen_at).getTime() < 120000 ? "Just now" : formatDate(terminal.last_seen_at)) : "Never"}</strong>{terminal.last_seen_at && <span className="mt-1 block truncate text-[10px] text-slate-400">{formatDate(terminal.last_seen_at)}</span>}</td>
+                  <td data-label="Last seen" className="px-3 py-3.5 text-xs text-slate-500"><strong className="block truncate text-slate-700">{terminal.last_seen_at ? (Date.now() - new Date(terminal.last_seen_at).getTime() < 120000 ? "Just now" : formatDate(terminal.last_seen_at)) : "Never"}</strong>{terminal.last_seen_at && <span className="mt-1 block truncate text-[10px] text-slate-400">{formatDate(terminal.last_seen_at)}</span>}</td>
                   <td className="relative px-3 py-3.5" onClick={(event) => event.stopPropagation()}>
                     <div className="flex min-w-0 items-center justify-end gap-1.5">
                       <button type="button" onClick={() => (permissions.includes("terminal.update") && canIssueActivation(terminal)) ? void issueActivationCode(terminal) : setSelectedTerminalId(terminal.id)} className={`inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[10px] font-bold shadow-sm transition focus:outline-none focus:ring-4 ${(permissions.includes("terminal.update") && canIssueActivation(terminal)) ? "bg-slate-950 text-white hover:bg-slate-800 focus:ring-slate-200" : "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 focus:ring-slate-100"}`}>{(permissions.includes("terminal.update") && canIssueActivation(terminal)) ? <ShieldAlert size={13}/> : <Settings2 size={13}/>}<span>{(permissions.includes("terminal.update") && canIssueActivation(terminal)) ? "Activate" : "View"}</span></button>
                       {permissions.includes("terminal.update") && <button type="button" data-terminal-popover aria-label={`More actions for ${terminal.name}`} onClick={() => setRowMenuId(rowMenuId === terminal.id ? "" : terminal.id)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"><Ellipsis size={17}/></button>}
                     </div>
                     {rowMenuId === terminal.id && permissions.includes("terminal.update") && <div data-terminal-popover className="absolute right-3 top-12 z-30 w-52 rounded-xl border border-slate-200 bg-white p-1 text-left shadow-xl">
-                      <button type="button" onClick={() => { setRowMenuId(""); setForm({ id: terminal.id, code: terminal.terminal_code, name: terminal.name, branchId: terminal.branch_id, type: terminal.terminal_type }); setAddOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Edit3 size={14}/>Edit terminal</button>
-                      {branches.length > 1 && terminal.status !== "RETIRED" && <label className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><RotateCcw size={14}/><select aria-label={`Move ${terminal.name}`} value="" onChange={(event) => { setRowMenuId(""); if (event.target.value) void run(() => reassignTerminal(terminal.id, event.target.value), "Terminal moved to another branch."); }} className="min-w-0 flex-1 bg-transparent outline-none"><option value="">Move branch…</option>{branches.filter((branch) => branch.id !== terminal.branch_id).map((branch) => <option key={branch.id} value={branch.id}>{branch.code}</option>)}</select></label>}
+                      <button type="button" disabled={busy} onClick={() => openEditor(terminal)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Edit3 size={14}/>Edit terminal</button>
+                      {moveBranches(terminal).length > 0 && (
+                        <label className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                          <RotateCcw size={14} />
+                          <select
+                            aria-label={`Move ${terminal.name}`}
+                            disabled={busy}
+                            value=""
+                            onChange={(event) => { if (event.target.value) requestBranchMove(terminal, event.target.value); }}
+                            className="min-w-0 flex-1 bg-transparent outline-none"
+                          >
+                            <option value="">Move branch…</option>
+                            {moveBranches(terminal).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                          </select>
+                        </label>
+                      )}
                       {permissions.includes("terminal.deactivate") && terminal.registration_status === "REGISTERED" && <button type="button" onClick={() => { setRowMenuId(""); requestAction("REVOKE", terminal); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Unplug size={14}/>Revoke device</button>}
                       {permissions.includes("terminal.deactivate") && terminal.registration_status === "REGISTERED" && terminal.status === "ACTIVE" && <button type="button" onClick={() => { setRowMenuId(""); requestAction("REPLACE", terminal); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><RotateCcw size={14}/>Replace device</button>}
                       {terminal.status === "ACTIVE" ? <button type="button" onClick={() => { setRowMenuId(""); requestAction("DISABLE", terminal); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50"><Ban size={14}/>Disable terminal</button> : terminal.status === "DISABLED" && <button type="button" onClick={() => { setRowMenuId(""); requestAction("ENABLE", terminal); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><CheckCircle2 size={14}/>Enable terminal</button>}
@@ -801,8 +907,8 @@ export default function TerminalManagement({
         </div>
       )}
       {addOpen && (
-        <Modal title={form.id ? "Edit terminal" : "Add terminal"} onClose={() => setAddOpen(false)}>
-          <form onSubmit={createTerminal} className="mt-5 space-y-4">
+        <Modal title={form.id ? "Edit terminal" : "Add terminal"} onClose={closeEditor}>
+          <form onSubmit={submitTerminal} noValidate={Boolean(moveToBranchId)} className="mt-5 space-y-4">
             <label className="block text-sm font-bold">
               Terminal name
               <input
@@ -831,20 +937,27 @@ export default function TerminalManagement({
               Branch
               <select
                 required
-                disabled={Boolean(branchId) || Boolean(form.id)}
-                value={form.branchId}
-                onChange={(event) =>
-                  setForm({ ...form, branchId: event.target.value })
-                }
+                aria-describedby={form.id ? "edit-terminal-branch-hint" : undefined}
+                disabled={busy || (form.id ? !destinationBranches.length : Boolean(branchId))}
+                value={moveToBranchId || form.branchId}
+                onChange={(event) => {
+                  const nextBranchId = event.target.value;
+                  setError("");
+                  if (form.id) setMoveToBranchId(nextBranchId === form.branchId ? "" : nextBranchId);
+                  else setForm((current) => ({ ...current, branchId: nextBranchId, staffAccess: null }));
+                }}
                 className="mt-1 w-full rounded-xl border p-3"
               >
-                {branches.map((branch) => (
+                {editBranches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
                     {branch.code} · {branch.name}
                   </option>
                 ))}
               </select>
             </label>
+            {form.id && <p id="edit-terminal-branch-hint" className="text-xs text-slate-600">
+              {branchHint}
+            </p>}
             <label className="block text-sm font-bold">
               Type
               <select
@@ -859,20 +972,22 @@ export default function TerminalManagement({
                 ))}
               </select>
             </label>
-            <TerminalStaffAccessEditor terminalId={form.id} branchId={form.branchId} onChange={staffAccess => setForm(current => ({ ...current, staffAccess }))} />
+            <TerminalStaffAccessEditor terminalId={form.id} branchId={form.branchId} readOnly={busy || Boolean(moveToBranchId)} onChange={staffAccess => setForm(current => ({ ...current, staffAccess }))} />
+            {error && !confirmAction && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
             <div className="flex justify-end gap-3 border-t pt-5">
               <button
                 type="button"
-                onClick={() => setAddOpen(false)}
+                disabled={busy}
+                onClick={closeEditor}
                 className="rounded-xl border px-4 py-3 font-bold"
               >
                 Cancel
               </button>
               <button
-                disabled={busy || !form.staffAccess || (form.staffAccess.accessMode === 'SELECTED_STAFF' && !form.staffAccess.staffIds.length)}
+                disabled={busy || (!moveToBranchId && !canSaveTerminal)}
                 className="rounded-xl bg-[#D4AF37] px-4 py-3 font-black"
               >
-                {busy ? (form.id ? "Saving…" : "Creating…") : (form.id ? "Save changes" : "Create terminal")}
+                {editorAction}
               </button>
             </div>
           </form>
@@ -914,8 +1029,9 @@ export default function TerminalManagement({
               {copied ? "Code copied" : "Copy code"}
             </button>
             <p className="text-sm text-slate-500">
-              Enter this code on the new POS device.
+              Open POS setup on the device and enter this code. On another device, use an address it can reach; localhost refers to that device itself.
             </p>
+            <a href="/pos/setup" target="_blank" rel="noreferrer" className="flex w-full items-center justify-center rounded-xl border p-3 font-black">Open POS setup on this device</a>
             <button
               type="button"
               onClick={() => {
@@ -930,6 +1046,19 @@ export default function TerminalManagement({
         </Modal>
       )}
       {detail}
+      {confirmAction && (
+        <ConfirmActionModal
+          action={confirmAction.action}
+          busy={busy}
+          error={error}
+          onCancel={cancelTerminalAction}
+          onConfirm={() => void confirmTerminalAction()}
+          branchName={branchName(confirmAction.terminal)}
+          destination={confirmAction.destination}
+          staffName={confirmAction.terminal.id === selectedTerminalId ? currentStaffName : undefined}
+          terminal={confirmAction.terminal}
+        />
+      )}
     </section>
   );
 }

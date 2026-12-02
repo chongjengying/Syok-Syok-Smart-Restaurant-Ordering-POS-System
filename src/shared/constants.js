@@ -4,6 +4,7 @@ export const TABLE_STATUSES = Object.freeze({
   OCCUPIED: 'OCCUPIED',
   RESERVED: 'RESERVED',
   CLEANING: 'CLEANING',
+  DIRTY: 'DIRTY',
   DISABLED: 'DISABLED',
 });
 

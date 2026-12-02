@@ -36,6 +36,7 @@ export function useProducts({ categoryId = null, search = '' }: ProductHookFilte
   const [isFetching, setIsFetching] = useState(() => isProductCacheStale(getProductCache()));
   const [error, setError] = useState('');
   const refreshSequence = useRef(0);
+  const invalidateRefresh = useCallback(() => { refreshSequence.current++; }, []);
 
   const executeRefresh = useCallback(async (force = false) => {
     const sequence = ++refreshSequence.current;
@@ -43,6 +44,7 @@ export function useProducts({ categoryId = null, search = '' }: ProductHookFilte
     try {
       let lastError: unknown;
       for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (sequence !== refreshSequence.current) return;
         try {
           await refreshProductCache(loadProductCatalogue, force || attempt > 0);
           lastError = null;
@@ -58,7 +60,7 @@ export function useProducts({ categoryId = null, search = '' }: ProductHookFilte
     } catch (refreshError) {
       if (sequence === refreshSequence.current) setError(refreshError instanceof Error ? refreshError.message : 'Unable to load products.');
     } finally {
-      setIsFetching(false);
+      if (sequence === refreshSequence.current) setIsFetching(false);
     }
   }, []);
 
@@ -97,12 +99,13 @@ export function useProducts({ categoryId = null, search = '' }: ProductHookFilte
 
     return () => {
       active = false;
+      invalidateRefresh();
       unsubscribe();
       unsubscribeRealtime();
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('online', refreshWhenOnline);
     };
-  }, [executeRefresh]);
+  }, [executeRefresh, invalidateRefresh]);
 
   const deferredSearch = useDeferredValue(search);
   const normalizedSearch = deferredSearch.trim().toLocaleLowerCase();

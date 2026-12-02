@@ -1,7 +1,11 @@
-import { shiftDate, shiftDuration, shiftMoney, shiftVariance } from '../shared/shiftPresentation';
+import { usePosMoney } from '../hooks/usePosMoney';
+import { shiftDate, shiftDuration, shiftMoney as presentShiftMoney, shiftVariance as presentShiftVariance } from '../shared/shiftPresentation';
 
 const movementLabels = { OPENING_FLOAT: 'Opening cash', CASH_SALE: 'Cash sale', CASH_REFUND: 'Cash refund', CASH_IN: 'Cash in', CASH_OUT: 'Cash out', CASH_ADJUSTMENT: 'Adjustment', NO_SALE_DRAWER_OPEN: 'Drawer opening', SHIFT_CLOSE: 'Shift close' };
 export default function ShiftSummary({ summary }) {
+  const { money } = usePosMoney();
+  const shiftMoney = value => presentShiftMoney(value, money);
+  const shiftVariance = value => presentShiftVariance(value, money);
   if (!summary) return null;
   const shift = summary.shift;
   const totals = [['Opening cash', summary.openingFloat], ['Cash sales', summary.cashSales], ['Cash in', summary.cashIn], ['Cash refunds', -summary.cashRefunds], ['Cash out', -summary.cashOut], ['Adjustments', summary.cashAdjustments], ['Expected cash', summary.expectedCash]];

@@ -9,8 +9,49 @@ export function createAuthAccount(email, password, fullName) {
   return accountSupabase.auth.signUp({
     email,
     password,
-    options: { data: { full_name: fullName, name: fullName } },
+    options: { data: { full_name: fullName, name: fullName, company_onboarding: true } },
   });
+}
+
+export function fetchCompanyOnboardingStatus() {
+  return accountSupabase.rpc('get_company_onboarding_status');
+}
+
+export function fetchCompanyOwnerStatus() {
+  return accountSupabase.rpc('is_company_owner');
+}
+
+export function fetchCompanyOnboardingDraft() {
+  return accountSupabase.rpc('get_company_onboarding_draft');
+}
+
+export function saveCompanyOnboardingDraft(values) {
+  return accountSupabase.rpc('save_company_onboarding_draft', { p_draft: values });
+}
+
+export function createOnboardingCompany(values) {
+  return accountSupabase.rpc('create_onboarding_company', {
+    p_name: values.companyName,
+    p_code: values.companyCode,
+    p_business_type: values.businessType,
+    p_country: values.country,
+    p_registration_no: values.registrationNo,
+  });
+}
+
+export function updateOnboardingCompany(values) {
+  return accountSupabase.rpc('update_onboarding_company', {
+    p_name: values.companyName,
+    p_code: values.companyCode,
+    p_business_type: values.businessType,
+    p_country: values.country,
+    p_registration_no: values.registrationNo,
+  });
+}
+
+export function completeOnboardingBranch(values) {
+  const { branchName, branchCode, branchAddress, branchTimezone, branchCurrency, operatingHours, taxEnabled, taxName, taxRate, taxMode } = values;
+  return accountSupabase.rpc('complete_onboarding_branch_details', { p_payload: { branchName, branchCode, branchAddress, branchTimezone, branchCurrency, operatingHours, taxEnabled, taxName, taxRate, taxMode } });
 }
 
 export function createAuthSession(email, password) {
@@ -116,7 +157,7 @@ export function fetchProfile(userId) {
     .from('profiles')
     .select(profileColumns)
     .eq('id', userId)
-    .single();
+    .maybeSingle();
 }
 
 export function fetchStaffProfiles() {

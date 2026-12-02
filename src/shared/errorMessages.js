@@ -1,10 +1,11 @@
-import { getCurrentLanguage } from '../utils/i18n.js';
+import { getCurrentLanguage, translate } from '../utils/i18n.js';
 
 const ERROR_MESSAGES = {
   AUTH_REQUIRED: 'Your session has expired. Sign in again to continue.',
   AUTHENTICATION_REQUIRED: 'Your session has expired. Sign in again to continue.',
   SESSION_EXPIRED: 'Your session has expired. Sign in again to continue.',
   ACTIVE_PROFILE_REQUIRED: 'Your staff session is no longer active. Sign in again or contact a manager.',
+  ACTIVE_SHIFT_SIGN_OUT_BLOCKED: translate('en', 'activeShiftSignOutMessage'),
   TABLE_NOT_AVAILABLE: 'This table is already occupied or unavailable. Refresh the tables and choose another one.',
   ACTIVE_ORDER_EXISTS: 'This table already has an active order. Open the existing table order instead.',
   TABLE_HAS_ACTIVE_ORDER: 'This table already has an active order and cannot be changed yet.',
@@ -13,11 +14,15 @@ const ERROR_MESSAGES = {
   PRODUCT_NOT_AVAILABLE: 'One or more products are no longer available. Remove them from the cart and try again.',
   PRODUCT_NOT_AVAILABLE_AT_BRANCH: 'This product is not available at the current branch.',
   PRODUCT_SOLD_OUT: 'This product is currently sold out. Refresh the menu and choose another item.',
+  INSUFFICIENT_STOCK: 'There is not enough stock at this branch. Reduce the quantity or choose another item.',
+  MENU_PRICE_CHANGED: 'A menu price changed while this order was open. Review the cart, remove and add the affected item at its current price, then send again.',
   CATEGORY_NOT_AVAILABLE: 'This product category is no longer available.',
   INVALID_BRANCH_PRICE: 'This product does not have a valid selling price for the current branch.',
   ORDER_NOT_EDITABLE: 'This order can no longer be edited. Refresh the order to see its latest status.',
   ORDER_BRANCH_MISMATCH: 'This order belongs to a different branch and cannot be changed here.',
   OPTION_NOT_AVAILABLE: 'A selected product option is no longer available. Review the item and try again.',
+  INVALID_OPTION_SELECTION_COUNT: 'The required product options changed. Review the item and select valid options before sending.',
+  INVALID_MODIFIER_CONFIGURATION: 'This product cannot be ordered with its current option settings. Ask a manager to review the menu.',
   INVALID_ITEM_QUANTITY: 'An item quantity is invalid. Use a whole number between 1 and 99.',
   INVALID_QUANTITY: 'An item quantity is invalid. Use a whole number between 1 and 99.',
   PRICE_CHANGED: 'A product price changed. The updated database price is shown in the final order total.',
@@ -32,6 +37,7 @@ const ERROR_MESSAGES = {
   REQUEST_TIMEOUT: 'The POS server did not respond in time. Check the connection and retry.',
   PAYMENT_PROVIDER_UNAVAILABLE: 'The payment provider did not confirm the payment. Do not retry the charge until its status is checked.',
   PAYMENT_COMPLETION_FAILED: 'The payment could not be recorded. Check the order before trying again.',
+  TRUSTED_PAYMENT_REVERSAL_REQUIRED: 'This payment needs a verified provider reversal before it can be refunded or voided.',
   PAYMENT_AMOUNT_MISMATCH: 'The order total changed before payment. Refresh the bill and confirm the updated amount.',
   INVALID_PAYMENT_AMOUNT: 'Enter a payment amount greater than zero and no more than the remaining balance.',
   PAYMENT_EXCEEDS_BALANCE: 'This payment exceeds the current remaining balance. Refresh the bill and try again.',
@@ -69,21 +75,31 @@ function getLocalizedFallback(key, variables = {}) {
 }
 
 export function getErrorCode(error) {
-  if (error && typeof error === 'object' && typeof error.code === 'string') return error.code.toUpperCase();
-  return '';
+  const code = typeof error?.code === 'string' ? error.code.toUpperCase() : '';
+  if (ERROR_MESSAGES[code]) return code;
+  // PostgreSQL exceptions commonly use P0001 as their code and put the
+  // actionable business error in message instead.
+  const message = typeof error === 'string' ? error : error?.message || '';
+  const tokens = String(message).toUpperCase().match(/[A-Z][A-Z0-9_]+/g) || [];
+  return tokens.find(token => ERROR_MESSAGES[token]) || code;
+}
+
+function knownErrorMessage(code) {
+  return code === 'ACTIVE_SHIFT_SIGN_OUT_BLOCKED'
+    ? translate(getCurrentLanguage(), 'activeShiftSignOutMessage') : ERROR_MESSAGES[code];
 }
 
 export function getUserErrorMessage(error, fallback = getLocalizedFallback('defaultOperationFailed')) {
   const code = getErrorCode(error);
-  if (ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
+  if (ERROR_MESSAGES[code]) return knownErrorMessage(code);
   if (error && typeof error === 'object' && Number(error.status) === 401) return ERROR_MESSAGES.SESSION_EXPIRED;
   if (error instanceof Error && error.message?.trim()) return error.message.trim();
   return fallback;
 }
 
 export function getApiErrorMessage({ code, status, serverMessage }) {
-  const normalizedCode = String(code || '').toUpperCase();
-  if (ERROR_MESSAGES[normalizedCode]) return ERROR_MESSAGES[normalizedCode];
+  const normalizedCode = getErrorCode({ code, message: serverMessage });
+  if (ERROR_MESSAGES[normalizedCode]) return knownErrorMessage(normalizedCode);
   if (Number(status) === 401) return ERROR_MESSAGES.SESSION_EXPIRED;
   if (Number(status) >= 500) return ERROR_MESSAGES.SERVER_ERROR;
   return String(serverMessage || '').trim() || getLocalizedFallback('defaultRequestFailed');
