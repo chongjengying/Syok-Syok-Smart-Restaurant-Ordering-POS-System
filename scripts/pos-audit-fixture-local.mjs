@@ -38,7 +38,15 @@ export async function createPosAuditFixture() {
   }
   const service = (path, method, body) => request(path, { method, body });
   const admin = (path, method, body, expected) => request(path, { token: fixture.adminToken, method, body, expected });
-  const rpc = (name, body) => admin('/rest/v1/rpc/' + name, 'POST', body);
+  const rpc = async (name, body) => {
+    if (name === 'set_role_permissions') {
+      const snapshots = await admin('/rest/v1/rpc/list_role_permission_snapshots', 'POST', {});
+      const snapshot = snapshots.find(item => item.role_id === body.p_role_id);
+      if (!snapshot) throw new Error('Role permission snapshot unavailable for local fixture');
+      return admin('/rest/v1/rpc/set_role_permissions_checked', 'POST', { ...body, p_expected_permission_codes: snapshot.permission_codes });
+    }
+    return admin('/rest/v1/rpc/' + name, 'POST', body);
+  };
   fixture.request = request; fixture.admin = admin; fixture.rpc = rpc; fixture.service = service; fixture.sanitize = sanitize;
   fixture.cleanup = async () => {
     // Browser auth lifecycle tests may revoke the original fixture session.

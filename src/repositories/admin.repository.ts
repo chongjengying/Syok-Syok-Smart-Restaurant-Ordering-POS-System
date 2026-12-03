@@ -29,11 +29,12 @@ export function fetchRolesAndPermissions() {
     supabase.rpc('list_admin_roles_with_counts'),
     supabase.from('permissions').select('id,code,module,description,scope,is_active').eq('scope', 'COMPANY_ASSIGNABLE').eq('is_active', true).order('module').order('code'),
     supabase.from('role_permissions').select('role_id,permission_id'),
+    supabase.rpc('list_role_permission_snapshots'),
   ]);
 }
 
-export const persistRolePermissions = (roleId: string, codes: string[]) => supabase.rpc('set_role_permissions', {
-  p_role_id: roleId, p_permission_codes: codes,
+export const persistRolePermissions = (roleId: string, codes: string[], expected: string[]) => supabase.rpc('set_role_permissions_checked', {
+  p_role_id: roleId, p_permission_codes: codes, p_expected_permission_codes: expected,
 }) as unknown as Promise<ApiResult<string[]>>;
 
 export const insertAdminRole = (name: string, description: string) => supabase.rpc('create_admin_role', {

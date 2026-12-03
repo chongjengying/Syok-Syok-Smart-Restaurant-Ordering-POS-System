@@ -40,6 +40,9 @@ export function useTables(enabled = true, { includeInactive = false, branchId }:
       return undefined;
     }
 
+    setTables([]);
+    setError('');
+    setIsLoading(true);
     let active = true;
     const controller = new AbortController();
     const trackRealtime = createRealtimeRecoveryTracker();

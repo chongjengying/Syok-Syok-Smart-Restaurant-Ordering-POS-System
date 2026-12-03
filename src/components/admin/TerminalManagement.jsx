@@ -137,6 +137,7 @@ function ConfirmActionModal({ action, busy, error, onCancel, onConfirm, branchNa
 
 export default function TerminalManagement({
   branchId = "",
+  terminalId = "",
   permissions = [],
   onNavigate,
 }) {
@@ -157,7 +158,7 @@ export default function TerminalManagement({
   const [activation, setActivation] = useState(null);
   const [copied, setCopied] = useState(false);
   const [activationSeconds, setActivationSeconds] = useState(0);
-  const [selectedTerminalId, setSelectedTerminalId] = useState("");
+  const [selectedTerminalId, setSelectedTerminalId] = useState(terminalId);
   const [detailRevision, setDetailRevision] = useState(0);
   const [deviceAssignments, setDeviceAssignments] = useState([]);
   const [deviceAssignmentsLoading, setDeviceAssignmentsLoading] = useState(false);

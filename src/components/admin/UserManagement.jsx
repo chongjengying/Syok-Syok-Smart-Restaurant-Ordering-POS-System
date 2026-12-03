@@ -38,6 +38,8 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
     [editing, setEditing] = useState(null),
     [deactivating, setDeactivating] = useState(null),
     [reactivating, setReactivating] = useState(null);
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
   const [branchFilter, setBranchFilter] = useState("ALL");
   const [roleFilter, setRoleFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -127,6 +129,12 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
     (roleFilter === "ALL" || user.role_name === roleFilter) &&
     (statusFilter === "ALL" || user.status === statusFilter),
   );
+  const totalPages = Math.max(1, Math.ceil(visibleUsers.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pageUsers = visibleUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  useEffect(() => {
+    setPage(1);
+  }, [state.search, branchFilter, roleFilter, statusFilter]);
   const pinLabel = staffPosStatus;
   const openDetail = user => { setViewing(user); setMenuUserId(''); onNavigate?.('users', { staffId: user.id }); };
   const resetPin = async user => { const result = await state.requirePinSetup(String(user.id)); if (result.ok) { setCopied(false); setCopyError(''); setPinRecipient({ name: user.name, staff_code: user.staff_code }); setTemporaryPin(result.temporaryPin); globalThis.dispatchEvent(new Event('admin-staff-updated')); } };
@@ -157,12 +165,13 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
             aria-label="Search staff"
             value={state.search}
             onChange={(event) => state.setSearch(event.target.value)}
-            placeholder="Search name, staff code, role…"
+            placeholder="Search name, email, staff code, role…"
           className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-10 text-sm outline-none focus:bg-white"
         />
         </label>
         <select aria-label="Filter by branch" value={branchFilter} onChange={(event) => setBranchFilter(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"><option value="ALL">All branches</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select>
         <select aria-label="Filter by role" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"><option value="ALL">All roles</option>{roleOptions.map((role) => <option key={role}>{role}</option>)}</select>
+        <button type="button" onClick={() => { state.setSearch(""); setBranchFilter("ALL"); setRoleFilter("ALL"); setStatusFilter("ALL"); }} className="rounded-lg border px-3 py-2.5 text-sm">Reset filters</button>
         <select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"><option value="ALL">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select>
       </div>
       {state.error && (
@@ -204,13 +213,15 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </tr>
             </thead>
             <tbody>
-              {visibleUsers.map((user) => (
+              {pageUsers.map((user) => (
                 <tr key={user.id} className="border-t">
                   <td className="break-words px-2 py-3 sm:px-3">
                     <button onClick={() => openDetail(user)} className="text-left font-bold text-slate-950 hover:text-emerald-700 hover:underline">{user.name}</button>
                     <span className="block text-xs text-slate-500">
                       {user.staff_code || user.username}
                     </span>
+                    {user.email && <span className="block text-xs text-slate-500">{user.email}</span>}
+                    {user.phone && <span className="block text-xs text-slate-500">{user.phone}</span>}
                   </td>
                   <td className="break-words px-2 py-3 font-semibold sm:px-3">{friendlyRole(user.role_name)}</td>
                   <td className="break-words px-2 py-3 sm:px-3">
@@ -362,6 +373,15 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
           </table>
         </div>
       )}
+      <nav aria-label="Staff pagination" className="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <span>{visibleUsers.length} staff · Page {currentPage} of {totalPages}</span>
+        <div className="flex gap-2">
+          <button disabled={currentPage === 1 || state.isLoading} onClick={() => setPage(1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">First</button>
+          <button disabled={currentPage === 1 || state.isLoading} onClick={() => setPage(currentPage - 1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Previous</button>
+          <button disabled={currentPage === totalPages || state.isLoading} onClick={() => setPage(currentPage + 1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Next</button>
+          <button disabled={currentPage === totalPages || state.isLoading} onClick={() => setPage(totalPages)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Last</button>
+        </div>
+      </nav>
       </>}
       {creating && (
         <AccessibleDialog labelledBy="create-staff-title" onClose={() => { if (!state.busy) setCreating(false); }} className="max-w-2xl" panelClassName="rounded-2xl bg-white p-0 shadow-2xl" dismissOnBackdrop={false}>
@@ -442,6 +462,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               <button
                 type="button"
                 aria-label="Close edit staff"
+                disabled={state.busy}
                 onClick={() => setEditing(null)}
               >
                 <X />
@@ -502,6 +523,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
             <div className="flex gap-3 border-t border-slate-200 px-6 py-5 sm:px-8">
               <button
                 type="button"
+                disabled={state.busy}
                 onClick={() => setEditing(null)}
                 className="flex-1 rounded-lg border border-slate-200 p-3 font-bold text-slate-700"
               >
@@ -532,6 +554,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               <button
                 type="button"
                 aria-label="Close deactivate staff"
+                disabled={state.busy}
                 onClick={() => setDeactivating(null)}
               >
                 <X />
@@ -544,6 +567,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
             <div className="mt-6 flex gap-3">
               <button
                 type="button"
+                disabled={state.busy}
                 onClick={() => setDeactivating(null)}
                 className="flex-1 rounded-xl border p-3 font-bold"
               >
@@ -576,6 +600,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               <button
                 type="button"
                 aria-label="Close reactivate staff"
+                disabled={state.busy}
                 onClick={() => setReactivating(null)}
               >
                 <X />
@@ -588,6 +613,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
             <div className="mt-6 flex gap-3">
               <button
                 type="button"
+                disabled={state.busy}
                 onClick={() => setReactivating(null)}
                 className="flex-1 rounded-xl border p-3 font-bold"
               >

@@ -6,6 +6,7 @@ import { usePosDisplaySettings } from '../hooks/usePosDisplaySettings';
 import { printReceipt } from '../utils/printReceipt';
 import { getReceipt } from '../services/payment.service';
 import ThermalReceipt from './ThermalReceipt';
+import { getRestaurantLogoUrl } from '../repositories/systemSettings.repository';
 
 
 export default function PaymentConfirmationScreen({ confirmation, onDone, lang = 'en' }) {
@@ -30,6 +31,10 @@ export default function PaymentConfirmationScreen({ confirmation, onDone, lang =
   const confirmedMethod = methods.length === 1 ? methods[0] : paymentMethod;
   const { settings: qrSettings } = useManualQrPayment(confirmedMethod === 'QR');
   const displaySettings = usePosDisplaySettings(true, true);
+  const restaurantSnapshot = snapshot?.restaurant_snapshot;
+  const receiptSettings = restaurantSnapshot?.configuration_snapshot_version === 1
+    ? { ...displaySettings, logoUrl: getRestaurantLogoUrl(restaurantSnapshot.logo_path || ''), restaurantInfo: restaurantSnapshot.restaurant_info, receiptConfig: restaurantSnapshot.receipt_config, timezone: restaurantSnapshot.timezone }
+    : displaySettings;
   const receiptOrder = { ...order, issuedAt: snapshot?.issued_at, staffName: snapshot?.cashier_snapshot?.name || order.staffName, payments: payments.length ? payments : [{
     status: 'PAID', paymentMethod: confirmedMethod, paymentNumber: order.paymentNumber,
     amount: order.total, receivedAmount, changeAmount,
@@ -53,7 +58,7 @@ export default function PaymentConfirmationScreen({ confirmation, onDone, lang =
 
         <div className="p-4 sm:p-6">
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-2 sm:p-3">
-            <ThermalReceipt id="printable-receipt" order={receiptOrder} settings={displaySettings} receiptNumber={snapshot?.receipt_number} paymentReference={confirmedMethod === 'QR' ? paymentReference : undefined} lang={lang} />
+            <ThermalReceipt id="printable-receipt" order={receiptOrder} settings={receiptSettings} receiptNumber={snapshot?.receipt_number} paymentReference={confirmedMethod === 'QR' ? paymentReference : undefined} lang={lang} />
           </div>
           {fulfillmentContinues && (
             <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold text-sky-800">
@@ -67,7 +72,7 @@ export default function PaymentConfirmationScreen({ confirmation, onDone, lang =
             </div>
           )}
           <div className="no-print mt-6 grid grid-cols-2 gap-3">
-            <button disabled={receiptLoading} aria-busy={receiptLoading} onClick={() => printReceipt(document.getElementById('printable-receipt'), { copies: displaySettings?.receiptConfig?.copies, paperWidth: displaySettings?.receiptConfig?.paperSize })} className="flex items-center justify-center gap-2 rounded-xl border border-gray-300 px-4 py-3 text-sm font-bold disabled:opacity-50">
+            <button disabled={receiptLoading} aria-busy={receiptLoading} onClick={() => printReceipt(document.getElementById('printable-receipt'), { copies: receiptSettings?.receiptConfig?.copies, paperWidth: receiptSettings?.receiptConfig?.paperSize })} className="flex items-center justify-center gap-2 rounded-xl border border-gray-300 px-4 py-3 text-sm font-bold disabled:opacity-50">
               <Printer className="h-4 w-4" /> {tr('printReceipt')}
             </button>
             <button onClick={onDone} className="flex items-center justify-center gap-2 rounded-xl bg-[#121212] px-4 py-3 text-sm font-bold text-[#D4AF37]">

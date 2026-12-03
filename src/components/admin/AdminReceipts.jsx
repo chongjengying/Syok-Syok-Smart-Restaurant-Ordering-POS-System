@@ -4,6 +4,7 @@ import { fetchAdminReceipts, fetchPosReceipt, requestReceiptPrint } from '../../
 import { printReceipt } from '../../utils/printReceipt';
 import { formatMoney } from '../../services/money.service';
 import ThermalReceipt from '../ThermalReceipt';
+import { getRestaurantLogoUrl } from '../../repositories/systemSettings.repository';
 
 const money = (value, currency = 'MYR') => formatMoney(value, currency, 2, currency === 'MYR' ? 'RM' : currency);
 const statusClass = { PAID: 'bg-emerald-50 text-emerald-700', PARTIALLY_REFUNDED: 'bg-amber-50 text-amber-700', FULLY_REFUNDED: 'bg-orange-50 text-orange-700', VOIDED: 'bg-red-50 text-red-700' };
@@ -18,7 +19,7 @@ function Snapshot({ receipt, onClose, canReprint }) {
   const items = Array.isArray(receipt.items) ? receipt.items : [];
   const payments = Array.isArray(receipt.payments) ? receipt.payments : [];
   const restaurant = receipt.restaurantSnapshot || receipt.restaurant || {};
-  const settings = { restaurantInfo: restaurant.restaurant_info || restaurant, receiptConfig: restaurant.receipt_config, timezone: restaurant.timezone };
+  const settings = { restaurantInfo: restaurant.restaurant_info || restaurant, receiptConfig: restaurant.receipt_config, timezone: restaurant.timezone, logoUrl: getRestaurantLogoUrl(restaurant.logo_path || '') };
   const order = {
     ...financial, items, orderNumber: receipt.orderNumber, issuedAt: receipt.issuedAt, paymentStatus: 'PAID',
     table: receipt.tableSnapshot?.number ? { tableNumber: receipt.tableSnapshot.number } : null,

@@ -311,7 +311,7 @@ export default function AdminShell({
     "qr-settings": <QrPaymentSettings />,
     "payment-providers": <PaymentProviders />,
     terminals: (
-      <TerminalManagement permissions={permissions} onNavigate={navigate} />
+      <TerminalManagement permissions={permissions} onNavigate={navigate} branchId={activeParams.get("branchId") || ""} terminalId={activeParams.get("terminalId") || ""} />
     ),
     company: (
       <OrganizationManagement mode="company" permissions={permissions} />
@@ -330,7 +330,7 @@ export default function AdminShell({
         initialTab={activeParams.get("tab") || "General"}
       />
     ),
-    settings: <AdminSettingsOverview canOpen={canOpen} onNavigate={navigate} />,
+    settings: <AdminSettingsOverview canOpen={canOpen} onNavigate={navigate} isCompanyOwner={Boolean(profile?.isCompanyOwner)} />,
     profile: (
       <AdminAccountPage
         profile={account}

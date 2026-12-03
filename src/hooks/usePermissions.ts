@@ -10,9 +10,19 @@ export function usePermissions(enabled = true) {
     if (!enabled) return;
     const request = ++generation.current;
     setIsLoading(true);
-    const result = await getMyPermissions();
-    if (request !== generation.current) return;
-    setPermissions(result.data || []); setError(result.error?.message || ''); setIsLoading(false);
+    try {
+      const result = await getMyPermissions();
+      if (request !== generation.current) return;
+      if (result.error) throw result.error;
+      setPermissions(result.data || []);
+      setError('');
+    } catch (cause) {
+      if (request !== generation.current) return;
+      setPermissions([]);
+      setError(cause instanceof Error ? cause.message : 'Unable to verify permissions.');
+    } finally {
+      if (request === generation.current) setIsLoading(false);
+    }
   }, [enabled]);
   useEffect(() => {
     setPermissions([]);

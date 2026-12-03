@@ -2,7 +2,7 @@ import { supabase, accountSupabase, operatorSupabase, isOperatorMode, setOperato
 import { env } from '../../config/env';
 import { getDeviceIdentifier } from '../../services/terminal-context.service';
 
-const profileColumns = 'id, company_id, branch_id, name, username, email, role_name, status, created_at, updated_at, roles(name)';
+const profileColumns = 'id, company_id, branch_id, name, username, email, role_name, status, created_at, updated_at, roles!profile_company_role_fk(name)';
 
 export function createAuthAccount(email, password, fullName) {
   setOperatorMode(false);

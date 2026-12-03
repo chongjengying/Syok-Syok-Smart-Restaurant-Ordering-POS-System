@@ -29,7 +29,7 @@ Deno.serve(async (request) => {
     const { data: allowedBranches, error: branchScopeError } = await caller.from('branches').select('id');
     if (branchScopeError) return json(503, { error: 'Unable to verify branch access.' });
     const allowedBranchIds = new Set((allowedBranches || []).map((branch) => branch.id));
-    const { data: staff, error } = await admin.from('staff').select('id,legacy_profile_id,staff_code,name,company_id,branch_id,active,created_at,roles(name,is_active),profiles!staff_legacy_profile_id_fkey(status),branches(code,name),staff_pin_credentials_v2(status,locked_until)').eq('company_id', companyId).order('created_at', { ascending: false });
+    const { data: staff, error } = await admin.from('staff').select('id,legacy_profile_id,staff_code,name,company_id,branch_id,active,created_at,roles(name,is_active),profiles!staff_legacy_profile_id_fkey(status,email,phone),branches(code,name),staff_pin_credentials_v2(status,locked_until)').eq('company_id', companyId).order('created_at', { ascending: false });
     if (error) return json(500, { error: 'Unable to load staff.' });
     const profileIds = (staff || []).map((row: Record<string, unknown>) => row.legacy_profile_id).filter((value): value is string => typeof value === 'string');
     const { data: assignments, error: assignmentError } = profileIds.length ? await admin.from('staff_branch_assignments').select('staff_id,branch_id,is_primary,status,removed_at,branches(code,name,status,company_id)').in('staff_id', profileIds) : { data: [], error: null };
@@ -62,6 +62,8 @@ Deno.serve(async (request) => {
         staff_code: row.staff_code,
         username: row.staff_code,
         name: row.name,
+        email: (linkedProfile as {email?:string}|null)?.email || null,
+        phone: (linkedProfile as {phone?:string}|null)?.phone || null,
         role_name: (role as { name?: string } | null)?.name || '',
         branch_id: row.branch_id,
         branch: branch || null,
@@ -74,7 +76,7 @@ Deno.serve(async (request) => {
         pin_status: (credential as { status?: string } | null)?.status || 'SETUP_REQUIRED',
         auth_linked: false,
       };
-    }).filter((row) => !search || [row.name,row.staff_code,row.role_name,(row.branch as { code?: string } | null)?.code].some(value => String(value || '').toLowerCase().includes(search)));
+    }).filter((row) => !search || [row.name,row.staff_code,row.email,row.role_name,(row.branch as { code?: string } | null)?.code].some(value => String(value || '').toLowerCase().includes(search)));
     return json(200, { data: { users, pagination: { page: 1, pageSize: users.length, total: users.length } } });
   }
 

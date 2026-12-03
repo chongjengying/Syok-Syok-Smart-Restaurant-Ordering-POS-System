@@ -190,6 +190,18 @@ export default function SystemAdministrationPage({
   const state = useSystemSettings();
   const [tab, setTab] = useState<TabName>(tabs.includes(initialTab as TabName) ? initialTab as TabName : tabs[0]);
   const [notice, setNotice] = useState("");
+  const selectTab = (next: TabName) => {
+    setTab(next);
+    if (window.location.hash.startsWith("#admin/system-administration")) {
+      const [, query = ""] = window.location.hash.split("?");
+      const params = new URLSearchParams(query);
+      params.set("tab", next);
+      const hash = `#admin/system-administration?${params}`;
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
+      window.dispatchEvent(new CustomEvent("admin-filters-changed", { detail: { hash } }));
+    }
+  };
+
   const s = state.draft;
   const fields = tabFields[tab];
   const tabDirty = state.isDirty(fields);
@@ -259,6 +271,9 @@ export default function SystemAdministrationPage({
             {s.canEdit ? tr("systemAdminEdit") : tr("systemReadOnly")}
           </p>
         </header>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+          These are platform-wide preferences. Company and branch settings are managed in their respective sections.
+        </div>
         {String(env.appEnv).toUpperCase() === "PRODUCTION" && (
           <div className="flex gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
             <AlertTriangle size={18} />
@@ -278,11 +293,12 @@ export default function SystemAdministrationPage({
             {state.message}
           </div>
         )}
-        <nav className="flex gap-2 overflow-x-auto pb-1">
+        <nav aria-label="Configuration sections" className="flex gap-2 overflow-x-auto pb-1">
           {tabs.map((x) => (
             <button
               key={x}
-              onClick={() => setTab(x)}
+              onClick={() => selectTab(x)}
+              aria-current={tab === x ? "page" : undefined}
               className={`whitespace-nowrap rounded-xl px-3 py-2 text-xs font-black ${tab === x ? "bg-slate-950 text-white" : "border bg-white text-slate-600"}`}
             >
               {tr(tabKeys[x])}
