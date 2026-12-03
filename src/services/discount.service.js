@@ -1,12 +1,17 @@
+import { parseMoneyToCents } from './split-payment.service';
 import { supabase } from '../infrastructure/supabase/client';
 import { requestManualOrderDiscount } from '../repositories/order.repository';
 
 export const DISCOUNT_KINDS = Object.freeze(['VOUCHER', 'PROMOTION', 'MANUAL', 'MEMBER', 'STAFF', 'ITEM', 'CATEGORY']);
 
 export function calculateDiscount({ subtotal, type, value, maximum }) {
-  const base = Math.max(0, Number(subtotal) || 0);
-  const raw = String(type).toUpperCase() === 'PERCENTAGE' ? base * (Number(value) || 0) / 100 : Number(value) || 0;
-  return Math.round(Math.min(base, Math.max(0, maximum == null ? raw : Math.min(raw, Number(maximum)))) * 100) / 100;
+  const base = BigInt(parseMoneyToCents(subtotal) ?? 0);
+  const units = BigInt(parseMoneyToCents(value) ?? 0);
+  // Percentage values have two decimal places; round monetary cents half-up,
+  // matching PostgreSQL numeric round rather than binary floating point.
+  const raw = String(type).toUpperCase() === 'PERCENTAGE' ? (base * units + 5000n) / 10000n : units;
+  const cap = maximum == null ? raw : BigInt(parseMoneyToCents(maximum) ?? 0);
+  return Number([base, raw, cap].reduce((lowest, amount) => amount < lowest ? amount : lowest)) / 100;
 }
 
 function friendly(error) {

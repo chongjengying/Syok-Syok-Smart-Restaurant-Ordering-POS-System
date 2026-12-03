@@ -1,3 +1,4 @@
+import TaxChargeExample from "../../components/admin/TaxChargeExample";
 import React, { createContext, useContext, useState } from "react";
 import { AlertTriangle, Plus, Save, Trash2, Upload } from "lucide-react";
 import { env } from "../../config/env";
@@ -205,7 +206,7 @@ export default function SystemAdministrationPage({
   const setReceipt = (key: string, value: unknown) =>
     s && set("receiptConfig", { ...s.receiptConfig, [key]: value });
   if (state.loading)
-    return <div className="h-72 animate-pulse rounded-2xl bg-slate-200" />;
+    return <div role="status" aria-label="Loading settings" className="h-72 animate-pulse rounded-2xl bg-slate-200" />;
   if (!s)
     return (
       <div
@@ -273,7 +274,7 @@ export default function SystemAdministrationPage({
           </div>
         )}
         {state.message && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+          <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
             {state.message}
           </div>
         )}
@@ -359,6 +360,7 @@ export default function SystemAdministrationPage({
           )}
           {tab === "Tax & Charges" && (
             <div className="grid gap-5 md:grid-cols-2">
+              <p className="md:col-span-2 text-sm text-slate-600">Global defaults. Changing these settings requires platform administrator access. Branch tax overrides are managed under Branches → Tax & receipt.</p>
               <div className="space-y-3">
                 <Toggle
                   label="Tax Enabled"
@@ -374,7 +376,7 @@ export default function SystemAdministrationPage({
                   label="Tax Rate (%)"
                   type="number"
                   value={s.taxRate}
-                  onChange={(v) => set("taxRate", Number(v))}
+                  onChange={(v) => set("taxRate", v)}
                 />
                 <Select
                   label="Tax Mode"
@@ -400,7 +402,7 @@ export default function SystemAdministrationPage({
                   label="Service Charge Rate (%)"
                   type="number"
                   value={s.serviceChargeRate}
-                  onChange={(v) => set("serviceChargeRate", Number(v))}
+                  onChange={(v) => set("serviceChargeRate", v)}
                 />
                 <p className={labelClass}>{tr("systemApplicableOrderTypes")}</p>
                 {["DINE_IN", "TAKEAWAY"].map((x) => (
@@ -419,6 +421,7 @@ export default function SystemAdministrationPage({
                   />
                 ))}
               </div>
+              <div className="md:col-span-2"><TaxChargeExample settings={{tax_enabled:s.taxEnabled,tax_rate:s.taxRate,tax_mode:s.taxMode,service_charge_enabled:s.serviceChargeEnabled,service_charge_rate:s.serviceChargeRate,service_charge_order_types:s.serviceChargeOrderTypes,rounding_rule:s.roundingRule,currency_code:s.currencyCode}}/></div>
               <p className="md:col-span-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
                 {tr("systemFinancialSnapshotHelp")}
               </p>

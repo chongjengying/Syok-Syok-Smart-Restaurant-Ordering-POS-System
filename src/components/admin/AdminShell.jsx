@@ -241,6 +241,7 @@ export default function AdminShell({
       {profile?.isCompanyOwner && <SetupNextSteps canOpen={canOpen} onNavigate={navigate} />}
       <AdminDashboard
         state={dashboardState}
+        lang={lang}
         onNavigate={navigate}
         systemHealth={healthState.data}
         canViewSystemAdministration={allowed.has("settings.view")}
@@ -355,6 +356,7 @@ export default function AdminShell({
     ),
     promotions: (
       <PromotionManagement
+        canManage={allowed.has("promotion.manage")}
         initialStatus={activeParams.get("status") || ""}
         initialCreate={activeParams.get("create") === "1"}
       />
@@ -504,7 +506,7 @@ export default function AdminShell({
             {activeModule?.sections.length > 1 && <span> / {activeLabel}</span>}
           </div>
           {section === "dashboard" &&
-            dashboardState.data?.filterOptions?.branches?.length ? (
+            dashboardState.filterOptions?.branches?.length ? (
               <label className="admin-header-branch">
                 <Building2 size={14} aria-hidden="true" />
                 <select
@@ -515,7 +517,7 @@ export default function AdminShell({
                   }
                 >
                   <option value="">All branches</option>
-                  {dashboardState.data.filterOptions.branches.map((branch) => (
+                  {dashboardState.filterOptions.branches.map((branch) => (
                     <option key={branch.id} value={branch.id}>
                       {branch.name}
                     </option>

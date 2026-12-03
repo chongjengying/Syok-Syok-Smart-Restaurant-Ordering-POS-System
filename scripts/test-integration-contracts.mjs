@@ -67,9 +67,8 @@ const paymentProviders = await readFile(
   'utf8',
 );
 assert.match(paymentProviders, /method:\s*'CASH',\s*available:\s*true/, 'Cash payments must be available.');
-assert.match(paymentProviders, /method:\s*'QR',\s*available:\s*true/, 'QR payments must be available.');
+assert.match(paymentProviders, /method:\s*'QR',\s*available:\s*false/, 'Unverified QR payments must remain unavailable.');
 assert.match(paymentProviders, /provider:\s*'CASH_REGISTER'/, 'Cash payments must persist their provider.');
-assert.match(paymentProviders, /provider:\s*'QR_TERMINAL'/, 'QR payments must persist their provider.');
 
 const paymentAcceptanceMigration = await readFile(
   path.join(root, 'supabase', 'migrations', '20260826120000_enforce_payment_acceptance_rules.sql'),

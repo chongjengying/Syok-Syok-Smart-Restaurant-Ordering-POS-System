@@ -7,24 +7,30 @@ export function useOrganization(mode) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const generation = useRef(0);
+  const pending = useRef(false);
   const load = useCallback(async () => {
     const request = ++generation.current;
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setRows([]);
     try {
       const result = await (mode === 'company' ? listCompanies() : listBranches());
       if (request !== generation.current) return;
       if (result.error) throw result.error;
-      setRows(result.data || []);
-    } catch (e) { if (request === generation.current) setError(e.message); }
+      if (!Array.isArray(result.data) || result.data.some(row => !row?.id) || new Set(result.data.map(row => row.id)).size !== result.data.length)
+        throw new Error('Invalid organization list response. Please retry.');
+      setRows(result.data);
+    } catch (e) { if (request === generation.current) setError(e?.message || 'Unable to load organizations.'); }
     finally { if (request === generation.current) setLoading(false); }
   }, [mode]);
   useEffect(() => { const requests = generation; void load(); return () => { requests.current++; }; }, [load]);
   const save = async (form) => {
-    if (saving) return false;
+    if (pending.current) return false;
+    pending.current = true;
     setSaving(true); setError(''); setMessage('');
     try {
       const result = await saveOrganization(mode, form);
       if (result.error) throw result.error;
+      if (mode === 'branch' && (!result.data?.id || (form.id && result.data.id !== form.id)))
+        throw new Error('The server did not confirm the saved branch. Refresh before retrying.');
       await load();
       const isCreate = !form?.id;
       const message = mode === 'company'
@@ -41,7 +47,7 @@ export function useOrganization(mode) {
       }));
       return false;
     }
-    finally { setSaving(false); }
+    finally { pending.current = false; setSaving(false); }
   };
   return { rows, loading, saving, error, message, load, save };
 }

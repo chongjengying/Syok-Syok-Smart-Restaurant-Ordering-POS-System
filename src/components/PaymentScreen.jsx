@@ -238,8 +238,8 @@ export default function PaymentScreen({ orderId, onBack, onPaymentSubmit, onAppl
                 <div className="ml-auto mt-5 max-w-sm space-y-2 text-sm">
                   <div className="flex justify-between"><span>{tr('subtotal')}</span><span>{money(order.subtotal)}</span></div>
                   {order.discount > 0 && <div className="flex justify-between font-semibold text-emerald-700"><span>{tr('discount')}</span><span>-{money(order.discount)}</span></div>}
-                  <div className="flex justify-between"><span>{tr('tax')}</span><span>{money(order.tax)}</span></div>
-                  {order.serviceCharge > 0 && <div className="flex justify-between"><span>{tr('serviceCharge')}</span><span>{money(order.serviceCharge)}</span></div>}
+                  <div className="flex justify-between"><span>{order.taxName || tr('tax')}{order.taxMode === 'INCLUSIVE' ? ` (${tr('receiptIncluded')})` : ''}</span><span>{money(order.tax)}</span></div>
+                  {order.serviceCharge > 0 && <div className="flex justify-between"><span>{order.serviceChargeName || tr('serviceCharge')}</span><span>{money(order.serviceCharge)}</span></div>}
                   <div className="flex justify-between border-t-2 border-[#121212] pt-3 text-xl font-black"><span>{tr('total')}</span><span>{money(order.total)}</span></div>
                 </div>
               </div>
@@ -264,7 +264,7 @@ export default function PaymentScreen({ orderId, onBack, onPaymentSubmit, onAppl
                   const details = METHOD_DETAILS[capability.method];
                   const Icon = details.icon;
                   const selected = capability.method === selectedMethod;
-                  return <button aria-pressed={selected} key={capability.method} disabled={!capability.available || isProcessing || outstanding <= 0} onClick={() => { setSelectedMethod(capability.method); setPaymentError(''); }} className={`rounded-xl border-2 p-4 text-left ${selected ? 'border-[#D4AF37] bg-[#121212] text-white' : 'border-gray-200 bg-white'} disabled:opacity-40`}><div className="flex items-center justify-between"><Icon className="h-5 w-5" />{selected && <CheckCircle className="h-4 w-4 text-[#D4AF37]" />}</div><p className="mt-3 text-sm font-black">{details.label}</p></button>;
+                  return <button aria-pressed={selected} key={capability.method} disabled={!capability.available || isProcessing || outstanding <= 0} onClick={() => { setSelectedMethod(capability.method); setPaymentError(''); }} className={`rounded-xl border-2 p-4 text-left ${selected ? 'border-[#D4AF37] bg-[#121212] text-white' : 'border-gray-200 bg-white'} disabled:opacity-40`}><div className="flex items-center justify-between"><Icon className="h-5 w-5" />{selected && <CheckCircle className="h-4 w-4 text-[#D4AF37]" />}</div><p className="mt-3 text-sm font-black">{details.label}</p>{!capability.available && <p className="mt-1 text-xs">{tr('paymentMethodUnavailable')}</p>}</button>;
                 })}
               </div>
             )}

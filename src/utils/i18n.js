@@ -490,6 +490,27 @@ Object.assign(translations.ms, {
   systemUnsavedChanges: 'Perubahan belum disimpan', systemTabUnsaved: 'Anda mempunyai perubahan belum disimpan dalam {tab}.', systemTabCurrent: 'Tetapan {tab} adalah terkini.', systemBackupReadOnly: 'Butiran sandaran diuruskan secara luaran dan hanya boleh dibaca.', systemResetTab: 'Tetap Semula {tab}', systemSaveTab: 'Simpan {tab}', systemUnsavedTabsHelp: 'Tab dengan perubahan belum disimpan ditandai titik ambar. Simpan setiap tab secara berasingan sebelum keluar.', retry: 'Cuba Lagi',
 });
 
+// Dashboard receipts include tax and service charge; refunds use their refund date.
+Object.assign(translations.en, {
+  dashboardNetReceipts: 'Net receipts after refunds',
+  dashboardReceiptsToday: 'Today · includes tax and service charge; refunds by refund date',
+  dashboardReceiptsPeriod: 'Selected period · includes tax and service charge; refunds by refund date',
+});
+Object.assign(translations.zh, {
+  dashboardNetReceipts: '退款后净收款',
+  dashboardReceiptsToday: '今天 · 含税及服务费；退款按退款日期计入',
+  dashboardReceiptsPeriod: '所选期间 · 含税及服务费；退款按退款日期计入',
+});
+Object.assign(translations.ms, {
+  dashboardNetReceipts: 'Terimaan bersih selepas bayaran balik',
+  dashboardReceiptsToday: 'Hari ini · termasuk cukai dan caj perkhidmatan; bayaran balik mengikut tarikh bayaran balik',
+  dashboardReceiptsPeriod: 'Tempoh dipilih · termasuk cukai dan caj perkhidmatan; bayaran balik mengikut tarikh bayaran balik',
+});
+
+Object.assign(translations.en, { paymentMethodUnavailable: 'Unavailable. Use cash.' });
+Object.assign(translations.zh, { paymentMethodUnavailable: '暂不可用，请使用现金。' });
+Object.assign(translations.ms, { paymentMethodUnavailable: 'Tidak tersedia. Gunakan tunai.' });
+
 export function translate(language, key, variables = {}) {
   const template = translations[language]?.[key] ?? translations.en[key] ?? key;
   return String(template).replace(/\{(\w+)\}/g, (_, name) => String(variables[name] ?? `{${name}}`));

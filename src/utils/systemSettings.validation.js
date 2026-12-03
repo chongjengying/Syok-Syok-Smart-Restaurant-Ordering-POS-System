@@ -1,3 +1,4 @@
+import {parseChargeRate} from './taxCharges.js';
 export const LOGO_MAX_BYTES=5*1024*1024;
 export const LOGO_MIME_TYPES=Object.freeze(['image/png','image/jpeg','image/webp']);
 export function validateLogoFile(file){if(!file)return'Choose a logo file.';if(!LOGO_MIME_TYPES.includes(file.type))return'Logo must be PNG, JPEG, or WebP.';if(file.size>LOGO_MAX_BYTES)return'Logo must not exceed 5 MB.';return'';}
@@ -6,7 +7,7 @@ export function validateSystemSettings(value){
  if(!String(info.restaurantName||'').trim())errors.push('Restaurant name is required.');
  if(info.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(info.email))errors.push('Email address is invalid.');
  if(!/^[A-Z0-9_-]{2,12}$/i.test(String(info.branchCode||'')))errors.push('Branch code must contain 2–12 letters, numbers, underscores, or hyphens.');
- for(const [label,rate] of [['Tax',value?.taxRate],['Service charge',value?.serviceChargeRate]])if(!Number.isFinite(Number(rate))||Number(rate)<0||Number(rate)>100)errors.push(`${label} rate must be between 0 and 100.`);
+ for(const [label,rate] of [['Tax',value?.taxRate],['Service charge',value?.serviceChargeRate]])if(parseChargeRate(rate)===null)errors.push(`${label} rate must be between 0 and 100 with up to 4 decimal places.`);
  if(!/^[A-Z]{3}$/.test(String(value?.currencyCode||'')))errors.push('Currency must be a three-letter ISO code.');
  if(!String(value?.timezone||'').includes('/'))errors.push('Timezone must be an IANA identifier.');
  if(!value?.enabledLanguages?.includes(value?.defaultLanguage))errors.push('Default language must be enabled.');

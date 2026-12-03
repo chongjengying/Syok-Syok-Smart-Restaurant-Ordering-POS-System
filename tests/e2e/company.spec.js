@@ -13,9 +13,11 @@ test('admin can inspect the company setup sections without exposing company data
   await expect(page.getByText(/admin/i).first()).toBeVisible({ timeout: 15_000 });
   await page.goto('/#admin/company');
   await expect(page.getByRole('heading', { name: 'Company Setup' })).toBeVisible({ timeout: 15_000 });
-  for (const label of ['General', 'Tax & Finance', 'Contact & Address', 'Receipt', 'E-Invoice', 'Branches']) {
-    await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+  const sections = page.getByRole('navigation', { name: 'Company setup sections' });
+  for (const label of ['General', 'Regional & Tax', 'Contact & Address', 'Receipt Settings']) {
+    await expect(sections.getByRole('button', { name: label, exact: true })).toBeVisible();
   }
-  await page.getByRole('button', { name: 'Branches', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Company branches' })).toBeVisible();
+  await expect(sections.getByRole('button', { name: /^E-Invoice\b/ })).toBeVisible();
+  await sections.getByRole('button', { name: /^Branches\b/ }).click();
+  await expect(page.getByRole('heading', { name: 'Company Branches', exact: true })).toBeVisible();
 });

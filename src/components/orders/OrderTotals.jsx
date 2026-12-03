@@ -47,7 +47,12 @@ export default function OrderTotals({
           )}
           {Number(order.tax) > 0 && (
             <div className="flex justify-between gap-4">
-              <span className="text-slate-500">{tr("tax")}</span>
+              <span className="text-slate-500">
+                {order.taxName || tr("tax")}
+                {order.taxMode === "INCLUSIVE"
+                  ? ` (${tr("receiptIncluded")})`
+                  : ""}
+              </span>
               <span className="font-semibold text-slate-800">
                 {money(order.tax)}
               </span>
@@ -55,7 +60,9 @@ export default function OrderTotals({
           )}
           {Number(order.serviceCharge) > 0 && (
             <div className="flex justify-between gap-4">
-              <span className="text-slate-500">{tr("serviceCharge")}</span>
+              <span className="text-slate-500">
+                {order.serviceChargeName || tr("serviceCharge")}
+              </span>
               <span className="font-semibold text-slate-800">
                 {money(order.serviceCharge)}
               </span>

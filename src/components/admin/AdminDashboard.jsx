@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { translate } from "../../utils/i18n";
 import {
   Activity,
   AlertTriangle,
@@ -52,12 +53,16 @@ function SalesPerformance({ data, state }) {
       : metric === "averageOrderValue"
         ? Number(row.average_order_value || 0)
         : Number(row.revenue || 0);
-  const max = Math.max(1, ...rows.map(valueOf));
+  const minimum = Math.min(0, ...rows.map(valueOf));
+  const maximum = Math.max(0, ...rows.map(valueOf));
+  const range = Math.max(1, maximum - minimum);
+  const yOf = (value) => 100 - ((value - minimum) / range) * 100;
+  const zeroY = yOf(0);
   const format = metric === "orders" ? formatNumber : formatCurrency;
   const linePoints = rows
     .map(
       (row, index) =>
-        `${((index + 0.5) / rows.length) * 100},${100 - Math.max(5, (valueOf(row) / max) * 100)}`,
+        `${((index + 0.5) / rows.length) * 100},${yOf(valueOf(row))}`,
     )
     .join(" ");
   return (
@@ -73,7 +78,7 @@ function SalesPerformance({ data, state }) {
             onChange={(e) => state.setFilter("metric", e.target.value)}
             className="rounded-lg border px-2 py-1.5 text-xs"
           >
-            <option value="revenue">Revenue</option>
+            <option value="revenue">Net receipts</option>
             <option value="orders">Order count</option>
             <option value="averageOrderValue">Average order value</option>
           </select>
@@ -93,13 +98,13 @@ function SalesPerformance({ data, state }) {
       {rows.length ? (
         <div className="mt-6">
           <div className="relative flex h-60 items-end gap-2 overflow-hidden rounded-xl border border-slate-100 bg-[linear-gradient(to_bottom,rgba(16,42,67,.06)_1px,transparent_1px)] bg-[length:100%_25%] px-3 pb-0 pt-4">
-            <div className="absolute inset-x-3 top-4 bottom-0 border-b border-slate-200" />
             <svg
               className="pointer-events-none absolute inset-x-3 top-4 h-[calc(100%-16px)] w-[calc(100%-24px)]"
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              <line x1="0" x2="100" y1={zeroY} y2={zeroY} stroke="#CBD5E1" strokeWidth="1" vectorEffect="non-scaling-stroke" />
               <polyline
                 points={linePoints}
                 fill="none"
@@ -125,9 +130,10 @@ function SalesPerformance({ data, state }) {
               >
                 <div
                   title={`${row.bucket}: ${format(valueOf(row))}`}
-                  className="w-full rounded-t-md bg-gradient-to-t from-[#78CFC2] to-[#B9EEE6] transition group-hover:from-[#0F9D8A] group-hover:to-[#78CFC2]"
+                  className={`absolute w-full rounded-sm transition ${valueOf(row) < 0 ? "bg-red-300 group-hover:bg-red-500" : "bg-gradient-to-t from-[#78CFC2] to-[#B9EEE6] group-hover:from-[#0F9D8A] group-hover:to-[#78CFC2]"}`}
                   style={{
-                    height: `${Math.max(5, (valueOf(row) / max) * 100)}%`,
+                    top: `${Math.min(zeroY, yOf(valueOf(row)))}%`,
+                    height: `${Math.abs(yOf(valueOf(row)) - zeroY)}%`,
                   }}
                 />
                 <span className="pointer-events-none absolute -top-1 left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#102A43] px-2 py-1 text-[10px] font-bold text-white shadow-lg group-hover:block">
@@ -149,7 +155,7 @@ function SalesPerformance({ data, state }) {
           <div className="mt-4 flex items-center gap-4 text-xs font-semibold text-slate-500">
             <span className="flex items-center gap-1.5">
               <i className="h-2.5 w-2.5 rounded-sm bg-[#78CFC2]" />{" "}
-              {metric === "orders" ? "Orders" : "Revenue"}
+              {metric === "orders" ? "Orders" : metric === "averageOrderValue" ? "Average order value" : "Net receipts"}
             </span>
             <span className="flex items-center gap-1.5">
               <i className="h-2.5 w-2.5 rounded-full bg-[#087F70]" /> Trend
@@ -750,15 +756,26 @@ function RecentActivity({ data, navigate }) {
 
 export default function AdminDashboard({
   state,
+  lang = "en",
   onNavigate = () => {},
   systemHealth = null,
   canViewSystemAdministration = false,
   canViewSystemHealth = false,
   canOpen = () => true,
 }) {
-  if (state.isLoading) return <DashboardSkeleton />;
-  if (state.error && !state.data)
-    return <ErrorState message={state.error} onRetry={state.refresh} />;
+  const filterData = state.data || { filterOptions: state.filterOptions, access: state.filterAccess };
+  if (state.isLoading) return (
+    <section className="admin-dashboard" aria-busy="true">
+      <DashboardFilters state={state} data={filterData} showBranch={false} />
+      <DashboardSkeleton />
+    </section>
+  );
+  if (state.error && !state.data) return (
+    <section className="admin-dashboard">
+      <DashboardFilters state={state} data={filterData} showBranch={false} />
+      <ErrorState message={state.error} onRetry={state.refresh} />
+    </section>
+  );
   const data = state.data || {},
     sales = data.sales || {};
   const navigate = (section, filters = {}) => {
@@ -817,9 +834,9 @@ export default function AdminDashboard({
       {data.access?.reports ? (
         <div className="admin-dashboard-metrics">
           <article className="admin-surface admin-summary-card">
-            <p>{today ? "Today's sales" : "Period net sales"}</p>
+            <p>{translate(lang, "dashboardNetReceipts")}</p>
             <strong>{formatCurrency(sales.netSales)}</strong>
-            <small>Net receipts after refunds</small>
+            <small>{translate(lang, today ? "dashboardReceiptsToday" : "dashboardReceiptsPeriod")}</small>
           </article>
           <article className="admin-surface admin-summary-card">
             <p>{today ? "Today's orders" : "Period orders"}</p>
@@ -833,7 +850,7 @@ export default function AdminDashboard({
             <p>Average order value</p>
             <strong>{formatCurrency(sales.averageOrderValue)}</strong>
             <small>
-              Based on {formatNumber(sales.settledOrders)} settled orders
+              Based on {formatNumber(sales.settledOrders)} settled orders · before refunds
             </small>
           </article>
         </div>

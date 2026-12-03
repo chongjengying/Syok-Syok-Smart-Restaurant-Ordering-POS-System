@@ -2,7 +2,9 @@ const sum = (rows, key) => rows.reduce((total, row) => total + Number(row[key] |
 const unique = (rows, key) => new Set(rows.map(row => row[key]).filter(Boolean)).size;
 
 export function buildReportSummary(reportId, rows, databaseSummary = {}) {
-  if (Array.isArray(databaseSummary.cards)) return databaseSummary.cards;
+  if (Array.isArray(databaseSummary.cards)) return databaseSummary.cards.map(card =>
+    reportId === 'hourly-sales' && card.label === 'Net Sales' ? { ...card, label: 'Receipts Before Refunds' } : card
+  );
   if (reportId === 'daily-sales') {
     if (Object.keys(databaseSummary).length) return [
       ['Gross Sales','grossSales','currency'],['Discount','discountAmount','currency'],['Net Sales','netSales','currency'],['Tax','taxAmount','currency'],['Service Charge','serviceCharge','currency'],['Refund','refundAmount','currency'],['Final Sales','finalSales','currency'],['Total Collected','totalCollected','currency'],['Orders','orderCount','number'],['Average Order','averageOrderValue','currency'],['Cancelled Orders','cancelledOrderCount','number'],['Refunds','refundCount','number'],['Cash','cashTotal','currency'],['QR','qrTotal','currency'],['Card','cardTotal','currency'],['Other','otherTotal','currency'],
@@ -33,7 +35,7 @@ export function buildReportSummary(reportId, rows, databaseSummary = {}) {
     { label: 'Net Sales', value: rows.reduce((total, row) => total + Number(row.net_sales ?? row.gross_sales ?? 0), 0), type: 'currency' },
   ];
   if (reportId === 'refunds') return [{ label: 'Refund Count', value: rows.length, type: 'number' }, { label: 'Total Refund', value: sum(rows, 'refund_amount'), type: 'currency' }];
-  if (reportId === 'hourly-sales') return [{ label: 'Orders', value: sum(rows, 'order_count'), type: 'number' }, { label: 'Quantity', value: sum(rows, 'quantity_sold'), type: 'number' }, { label: 'Net Sales', value: sum(rows, 'net_sales'), type: 'currency' }];
+  if (reportId === 'hourly-sales') return [{ label: 'Orders', value: sum(rows, 'order_count'), type: 'number' }, { label: 'Quantity', value: sum(rows, 'quantity_sold'), type: 'number' }, { label: 'Receipts Before Refunds', value: sum(rows, 'net_sales'), type: 'currency' }];
   if (reportId === 'kitchen-performance') {
     const completed = rows.filter(row => row.preparation_minutes != null);
     return [{ label: 'Kitchen Orders', value: rows.length, type: 'number' }, { label: 'Average Preparation', value: completed.length ? sum(completed, 'preparation_minutes') / completed.length : 0, type: 'number' }, { label: 'Delayed', value: rows.filter(row => row.delay_flag).length, type: 'number' }];

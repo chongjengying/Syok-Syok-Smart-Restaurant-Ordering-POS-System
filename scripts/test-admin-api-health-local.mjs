@@ -1,3 +1,4 @@
+import { createPosAuditFixture } from './pos-audit-fixture-local.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
@@ -7,8 +8,8 @@ const status = getLocalSupabaseStatus();
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(status.API_URL).hostname));
 const output = 'test-results/api-connections';
 await mkdir(output, { recursive: true });
-const email = `api-health-${crypto.randomUUID()}@example.com`;
-const password = crypto.randomUUID() + crypto.randomUUID();
+const fixture = await createPosAuditFixture();
+const email = fixture.email, password = fixture.password;
 let userId, browser;
 async function request(path, token, method = 'GET', body) {
   const response = await fetch(`${status.API_URL}${path}`, {
@@ -21,10 +22,7 @@ async function request(path, token, method = 'GET', body) {
 }
 const service = (path, method, body) => request(path, status.SERVICE_ROLE_KEY, method, body);
 try {
-  userId = (await service('/auth/v1/admin/users', 'POST', { email, password, email_confirm: true })).id;
-  const [branch] = await service('/rest/v1/branches?status=eq.ACTIVE&select=id,company_id&limit=1');
-  const [role] = await service(`/rest/v1/roles?company_id=eq.${branch.company_id}&name=eq.ADMIN&scope=eq.COMPANY&select=id&limit=1`);
-  await service(`/rest/v1/profiles?id=eq.${userId}`, 'PATCH', { name: 'API Health QA', company_id: branch.company_id, branch_id: branch.id, role_id: role.id, role_name: 'ADMIN', status: 'ACTIVE' });
+  userId = fixture.adminAuthId; const branch = fixture.branch;
   const token = (await request('/auth/v1/token?grant_type=password', status.ANON_KEY, 'POST', { email, password })).access_token;
   for (const endpoint of ['admin-users', 'payments/providers', 'orders?health=probe', 'tables?health=probe', 'products?health=probe', 'payments?health=probe']) {
     await request(`/functions/v1/${endpoint}`, token);
@@ -91,6 +89,16 @@ try {
     throw error;
   }
   await page.screenshot({ path: `${output}/health-desktop.png`, fullPage: true });
+  const [healthRefresh] = await Promise.all([
+    page.waitForResponse(response => response.url().includes('/functions/v1/system-health?refresh=true') && response.request().method() === 'GET'),
+    page.getByRole('button', { name: 'Refresh Health', exact: true }).click(),
+  ]);
+  assert.equal(healthRefresh.status(), 200, 'Manual health refresh failed');
+  const refreshed = (await healthRefresh.json()).data;
+  assert.equal(refreshed.cached, false, 'Manual health refresh must run new checks');
+  assert.ok(refreshed.checkedAt, 'Manual health refresh must include a check timestamp');
+  await page.getByText(`Correlation ${refreshed.correlationId}`, { exact: false }).waitFor();
+  console.log('VERIFIED PASS: Refresh Health triggers fresh authenticated checks and displays the result');
   assert.deepEqual(errors, []);
   console.log('VERIFIED PASS: authenticated Admin System Health rendered without JavaScript errors');
   const beforeReturn = dashboardRequests;
@@ -121,7 +129,6 @@ try {
 } finally {
   await browser?.close();
   if (userId) {
-    await service(`/rest/v1/profiles?id=eq.${userId}`, 'PATCH', { status: 'INACTIVE' });
-    await service(`/auth/v1/admin/users/${userId}`, 'DELETE');
+    await fixture.cleanup();
   }
 }

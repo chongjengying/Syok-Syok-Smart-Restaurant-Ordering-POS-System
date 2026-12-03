@@ -9,7 +9,8 @@ const source = readFileSync(new URL('../src/hooks/useCheckout.js', import.meta.u
   .replace('export function useCheckout', 'function useCheckout');
 let slots = [], cursor = 0;
 const storage = new Map();
-let persisted, failSave = false, savedVersions = [];
+let persisted, failSave = false, savedVersions = [], voucherCalls = 0;
+let voucherError = null, submitCalls = 0, removeCalls = 0, packagingCalls = 0;
 const deps = {
   useState(initial) {
     const index = cursor++;
@@ -27,15 +28,25 @@ const deps = {
   crypto: globalThis.crypto,
   createOrderDraft: async () => ({ data: { id: 'new-order' }, error: null }),
   getOrder: async () => ({ data: persisted, error: null }),
+  applyVoucherToOrder: async () => { voucherCalls++; return { data: {}, error: voucherError }; },
+  removeVoucherFromOrder: async () => { removeCalls++; return { data: {}, error: null }; },
+  saveTakeawayPackaging: async () => { packagingCalls++; return { data: {}, error: null }; },
+  submitOrder: async () => {
+    submitCalls++;
+    persisted = { ...persisted, status: 'CONFIRMED', items: persisted.items.map(item => ({ ...item, itemStatus: 'SUBMITTED' })) };
+    return { data: { id: persisted.id }, error: null };
+  },
   saveOrderDraftItems: async (_id, _cart, version) => {
     savedVersions.push(version);
-    return failSave ? { data: null, error: { code: 'STALE_DRAFT_VERSION' } } : { data: {}, error: null };
+    if (failSave) return { data: null, error: { code: 'STALE_DRAFT_VERSION' } };
+    persisted = { ...persisted, draftVersion: version + 1 };
+    return { data: { draft_version: version + 1 }, error: null };
   },
 };
 const useCheckout = new Function(...Object.keys(deps), `${source}\nreturn useCheckout;`)(...Object.values(deps));
-function render() {
+function render(overrides = {}) {
   cursor = 0;
-  return useCheckout({ enabled: true, cart: [], diningMode: 'dine-in', tableId: 'table', tableLabel: 'T1' });
+  return useCheckout({ enabled: true, cart: [], diningMode: 'dine-in', tableId: 'table', tableLabel: 'T1', ...overrides });
 }
 function order(overrides = {}) {
   return { id: 'old-order', status: 'DRAFT', paymentStatus: 'PENDING', draftVersion: 8, items: [], ...overrides };
@@ -60,6 +71,9 @@ assert.equal(result.error.code, 'STALE_DRAFT_VERSION');
 assert.equal(result.restoredCart[0].dish.id, 'remote-product');
 hook = render();
 assert.equal(hook.draftCart[0].quantity, 2);
+const failedDraftVoucher = await hook.applyVoucher('SAVE5');
+assert.equal(failedDraftVoucher.error.code, 'STALE_DRAFT_VERSION', 'Voucher application must report a failed draft save');
+assert.equal(voucherCalls, 0, 'A voucher must not be applied against a draft that failed to save');
 failSave = false;
 await hook.saveDraftCart(result.restoredCart);
 assert.equal(savedVersions.at(-1), 3, 'Review and retry must use the refreshed draft version');
@@ -77,4 +91,38 @@ const retry = await hook.submitPayment({ orderId: 'paid-order', paymentMethod: '
 assert.equal(retry.error, null, 'A paid order should still confirm after pending state clears');
 const wrongOrder = await hook.submitPayment({ orderId: 'another-order', paymentMethod: 'MULTIPLE' });
 assert.match(wrongOrder.error.message, /no longer active/, 'A different order must not be confirmed');
-console.log('PASS checkout: reopen pending draft, reset version, preserve remote edits, explicit retry, paid-order handoff');
+
+const voucherCart = [{ dish: { id: 'meal', name: 'Meal' }, quantity: 1, finalPrice: 11 }];
+const voucherOrder = (mode = 'dine-in') => order({ id: `voucher-${mode}`, diningMode: mode,
+  paymentStatus: 'UNPAID', subtotal: 11, discount: 5, total: 6,
+  adjustmentMetadata: { voucher: { code: 'SAVE5' } }, items: [{ id: 'item', productId: 'meal', name: 'Meal',
+    itemStatus: 'DRAFT', unitPrice: 11, quantity: 1, options: [] }] });
+persisted = voucherOrder();
+await hook.openExistingOrder(persisted.id);
+hook = render({ cart: voucherCart, canApplyVoucher: true });
+voucherError = new Error('This voucher has expired.');
+assert.equal((await hook.sendOrder()).error, voucherError);
+assert.equal(submitCalls, 0, 'Failed voucher validation must block submission');
+assert.equal(removeCalls, 0, 'Failed voucher validation must never silently remove the discount');
+voucherError = null;
+const sent = await hook.sendOrder();
+assert.equal(sent.error, null);
+assert.equal(sent.data.total, 6);
+assert.equal(sent.data.adjustmentMetadata.voucher.code, 'SAVE5');
+assert.equal(submitCalls, 1);
+
+persisted = voucherOrder('takeaway');
+await hook.openExistingOrder(persisted.id);
+hook = render({ cart: voucherCart, canApplyVoucher: true, diningMode: 'takeaway' });
+voucherError = new Error('This voucher has expired.');
+assert.equal((await hook.prepareTakeawayPayment(['PAPER_BAG'])).error, voucherError);
+assert.equal(packagingCalls, 0, 'A failed voucher must block preparation for takeaway payment');
+const firstVersion = savedVersions.at(-1);
+voucherError = null;
+const prepared = await hook.prepareTakeawayPayment(['PAPER_BAG']);
+assert.equal(prepared.error, null);
+assert.equal(prepared.data.total, 6);
+assert.equal(savedVersions.at(-1), firstVersion + 1, 'Retry must use the version created by the previous save');
+assert.equal(packagingCalls, 1);
+assert.equal(removeCalls, 0);
+console.log('VERIFIED PASS checkout: drafts, stale-save protection, paid handoff, voucher preservation and takeaway revalidation');

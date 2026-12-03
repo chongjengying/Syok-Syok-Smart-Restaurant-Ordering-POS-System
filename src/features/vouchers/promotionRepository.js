@@ -5,5 +5,8 @@ export const fetchPromotionChoices = async () => {
  return {data:{products:products.data||[],categories:categories.data||[],branches:branches.data||[]},error:products.error||categories.error||branches.error};
 };
 export const savePromotion = promotion => supabase.rpc('save_admin_promotion',{p_id:promotion.id||null,p_payload:promotion,p_targets:promotion.targets||[],p_expected_updated_at:promotion.updated_at||null});
-export const setPromotionStatus = (id,status) => supabase.from('promotions').update({status,updated_at:new Date().toISOString()}).eq('id',id).select('id,status').single();
+export const setPromotionStatus = (id,status,expectedUpdatedAt) => {
+ if (!expectedUpdatedAt) return Promise.resolve({data:null,error:new Error('Refresh this promotion before changing its status.')});
+ return supabase.from('promotions').update({status,updated_at:new Date().toISOString()}).eq('id',id).eq('updated_at',expectedUpdatedAt).select('id,status').single().then(result => result.error?.code === 'PGRST116' ? {data:null,error:new Error('Promotion changed or is no longer accessible. Refresh before retrying.')} : result);
+};
 export const deletePromotion = id => supabase.rpc('archive_promotion_admin',{p_promotion_id:id});

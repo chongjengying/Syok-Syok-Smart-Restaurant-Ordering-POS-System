@@ -67,7 +67,7 @@ export function useAdminOperations(kind: string) {
     const request = ++generation.current;
     setIsLoading(true);
     try {
-      if (kind === "orders" && filters.dateFrom && filters.dateTo && String(filters.dateFrom) > String(filters.dateTo)) {
+      if ((kind === "orders" || kind === "payments") && filters.dateFrom && filters.dateTo && String(filters.dateFrom) > String(filters.dateTo)) {
         throw new Error("From date must be on or before To date.");
       }
       const r =
@@ -77,8 +77,20 @@ export function useAdminOperations(kind: string) {
             ? await getAdminPayments(filters)
             : await getAuditLogs(filters);
       if (request !== generation.current) return;
-      settledQuery.current = { kind, filters };
       const payload = r.data as any;
+      if (kind === "payments" && !r.error && payload) {
+        const lastPage = Math.max(1, Math.ceil(Number(payload.total || 0) / 25));
+        if (Number(filters.page || 1) > lastPage) {
+          setFilters(current => {
+            if (current !== filters) return current;
+            const next = { ...current, page: lastPage };
+            persistFilters(next, true);
+            return next;
+          });
+          return;
+        }
+      }
+      settledQuery.current = { kind, filters };
       setRows(kind === "audit" ? payload || [] : payload?.rows || []);
       setTotal(
         kind === "audit" ? payload?.length || 0 : Number(payload?.total || 0),

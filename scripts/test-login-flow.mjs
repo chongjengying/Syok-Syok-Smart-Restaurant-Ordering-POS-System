@@ -84,10 +84,10 @@ assert.match(staffSelector, /Temporary PIN accepted/,
   'PIN screen must explain the permanent-PIN stage after temporary PIN acceptance.');
 assert.match(staffSelector, /PINs do not match/,
   'PIN screen must reject mismatched permanent PIN confirmation.');
-assert.match(staffSelector, /Other Staff \(\$\{staff\.length-4\}\)/,
-  'Other Staff must expand beyond the four quick-access staff accounts.');
-assert.match(staffSelector, /Enter employee ID or search staff/,
-  'The expanded staff directory must be searchable.');
+assert.match(staffSelector, /matchingStaff\.map\(person =>/,
+  'Staff selection must show every eligible member returned by the terminal.');
+assert.match(staffSelector, /Search by name or ID/,
+  'The staff directory must be searchable.');
 
 assert.doesNotMatch(pinMigration, /insert\s+into\s+public\.staff_pin_credentials[\s\S]*values\s*\([^;]*p_pin(?![\s\S]*crypt)/i,
   'Permanent PIN must not be inserted into credentials as plaintext.');

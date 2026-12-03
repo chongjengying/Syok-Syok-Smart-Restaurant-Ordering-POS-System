@@ -99,6 +99,9 @@ function Field({
   required = false,
   disabled = false,
   placeholder = "",
+  min,
+  max,
+  step = type === "number" ? "any" : undefined,
 }) {
   return (
     <label className="text-sm font-semibold text-slate-700">
@@ -106,6 +109,9 @@ function Field({
       <input
         required={required}
         type={type}
+        min={min}
+        max={max}
+        step={step}
         value={value ?? ""}
         disabled={disabled}
         placeholder={placeholder}
@@ -736,6 +742,10 @@ export default function OrganizationManagement({
   }, [mode, state.rows]);
   const save = async (event) => {
     event.preventDefault();
+    if (state.saving) return;
+    if (mode === 'branch' && form.id && form.status === 'INACTIVE' &&
+        state.rows.find(row => row.id === form.id)?.status === 'ACTIVE' &&
+        !window.confirm(`Deactivate ${form.code} — ${form.name}? New POS activity will be blocked. Existing historical orders, payments and reports will remain available.`)) return;
     if (await state.save(form)) {
       if (mode === "branch") setForm(null);
     }
@@ -769,7 +779,7 @@ export default function OrganizationManagement({
       </header>
       {state.error && (
         <div role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">
-          Unable to load branches. {state.error}
+          Branch request failed. {state.error}
           <button onClick={state.load} className="ml-4 underline">
             Retry
           </button>
@@ -780,6 +790,7 @@ export default function OrganizationManagement({
       {!form && permissions.includes("branch.create") && (
         <button
           className="rounded-xl bg-[#D4AF37] px-5 py-3 font-bold"
+          disabled={state.loading || state.saving}
           onClick={() => setForm({ ...emptyBranch })}
         >
           Create branch
@@ -824,6 +835,9 @@ export default function OrganizationManagement({
                         ? "email"
                         : "text"
                   }
+                  min={["tax_rate", "cash_drawer_float"].includes(key) ? 0 : undefined}
+                  max={key === "tax_rate" ? 100 : key === "cash_drawer_float" ? 10000000 : undefined}
+                  step={key === "cash_drawer_float" ? "0.01" : undefined}
                   required={["code", "name", "phone", "address"].includes(
                     key,
                   )}
@@ -863,6 +877,7 @@ export default function OrganizationManagement({
           </button>
           <button
             type="button"
+            disabled={state.saving}
             onClick={() => setForm(null)}
             className="ml-3 rounded-xl border px-5 py-3"
           >
@@ -886,6 +901,7 @@ export default function OrganizationManagement({
             <p className="mt-3 text-sm">
               {row.address || "Address not configured"}
             </p>
+            <p className="mt-2 break-words text-sm text-slate-500">{row.phone}{row.email ? ` · ${row.email}` : ""}</p>
             <p className="mt-2 text-xs text-slate-500">
               {row.currency_code || row.companies?.currency_code || "MYR"} ·{" "}
               {row.timezone || row.companies?.timezone || "Asia/Kuala_Lumpur"}
@@ -893,6 +909,7 @@ export default function OrganizationManagement({
             <div className="mt-5 flex gap-3">
               <button
                 className="flex-1 rounded-xl bg-[#171717] p-3 font-bold text-white"
+                disabled={state.saving}
                 onClick={() => setSelected(row.id)}
               >
                 Manage branch
@@ -900,6 +917,7 @@ export default function OrganizationManagement({
               {canEdit && (
               <button
                 className="rounded-xl border px-4"
+                disabled={state.saving}
                 onClick={() => setForm(branchFormFromRow(row))}
               >
                   Edit
@@ -909,7 +927,7 @@ export default function OrganizationManagement({
           </article>
         ))}
       </div>
-      {!state.loading && !state.rows.length && (
+      {!state.loading && !state.error && !state.rows.length && (
         <p className="rounded-xl border bg-white p-8 text-center text-slate-500">
           No branches available.
         </p>

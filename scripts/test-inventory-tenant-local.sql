@@ -7,7 +7,9 @@ insert into public.branches(id,company_id,code,name) values
  ('a0320000-0000-0000-0000-000000000011','a0320000-0000-0000-0000-000000000001','QA_INV_A','Inventory A'),
  ('a0320000-0000-0000-0000-000000000012','a0320000-0000-0000-0000-000000000002','QA_INV_B','Inventory B'),
  ('a0320000-0000-0000-0000-000000000013','a0320000-0000-0000-0000-000000000001','QA_INV_A2','Inventory A2');
-insert into auth.users(id) values('a0320000-0000-0000-0000-000000000021'),('a0320000-0000-0000-0000-000000000022');
+insert into auth.users(id,email,email_confirmed_at,is_anonymous) values
+ ('a0320000-0000-0000-0000-000000000021','inventory-a@example.invalid',now(),false),
+ ('a0320000-0000-0000-0000-000000000022','inventory-b@example.invalid',now(),false);
 insert into public.profiles(id,name,company_id,branch_id,role_id,role_name,status)
 select f.id,'Inventory fixture',f.company,f.branch,r.id,r.name,'ACTIVE' from (values
  ('a0320000-0000-0000-0000-000000000021'::uuid,'a0320000-0000-0000-0000-000000000001'::uuid,'a0320000-0000-0000-0000-000000000011'::uuid),
@@ -68,4 +70,34 @@ do $$ begin
  if (select stock_on_hand from public.inventory_items where id='a0320000-0000-0000-0000-000000000042')<>99 then raise exception 'Foreign stock changed'; end if;
  raise notice 'VERIFIED PASS: composite ownership constraints, immutable movements and foreign balance preservation';
 end $$;
+-- S06: sorting must happen before pagination, and history must remain reachable beyond 100 rows.
+insert into public.products(id,category_id,company_id,branch_id,product_name,cost_price,sell_price)
+select ('a0320000-0000-0000-0001-'||lpad(n::text,12,'0'))::uuid,
+ 'a0320000-0000-0000-0000-000000000030','a0320000-0000-0000-0000-000000000001',
+ 'a0320000-0000-0000-0000-000000000011','Sort product '||lpad(n::text,2,'0'),1,2
+from generate_series(1,27) n;
+insert into public.inventory_items(company_id,branch_id,product_id,stock_on_hand)
+select company_id,branch_id,id,right(product_name,2)::int from public.products where product_name like 'Sort product %';
+set local role authenticated;
+do $$ declare a uuid:='a0320000-0000-0000-0000-000000000011'; p uuid:='a0320000-0000-0000-0000-000000000031'; result jsonb; next_page jsonb; delta numeric; n int; begin
+ result:=public.list_inventory(a,'Sort product',false,25,0,'stock_on_hand','desc');
+ next_page:=public.list_inventory(a,'Sort product',false,25,25,'stock_on_hand','desc');
+ if (result->>'total')::int<>27 or jsonb_array_length(result->'rows')<>25
+ or (result->'rows'->0->>'stock_on_hand')::numeric<>27
+ or (next_page->'rows'->0->>'stock_on_hand')::numeric<>2
+ or jsonb_array_length(next_page->'rows')<>2 then raise exception 'Server sort/page incorrect'; end if;
+ result:=public.list_inventory(a,'Sort product',false,25,0,'product_name','asc');
+ if result->'rows'->0->>'product_name'<>'Sort product 01' then raise exception 'Name sort incorrect'; end if;
+ begin perform public.list_inventory(a,null,false,25,0,'invalid','asc'); raise exception 'Bad sort accepted'; exception when raise_exception then if sqlerrm<>'INVALID_INVENTORY_SORT' then raise; end if; end;
+ begin perform public.list_inventory('a0320000-0000-0000-0000-000000000012',null,false,25,0,'product_name','asc'); raise exception 'Foreign sorted list accepted'; exception when insufficient_privilege then null; end;
+ foreach delta in array array[0::numeric,0.0001::numeric,'NaN'::numeric,'Infinity'::numeric] loop
+  begin perform public.adjust_inventory(a,p,delta,'ADJUSTMENT','Invalid quantity','invalid-number'); raise exception 'Invalid number accepted'; exception when raise_exception then if sqlerrm<>'INVALID_INVENTORY_ADJUSTMENT' then raise; end if; end;
+ end loop;
+ begin perform public.adjust_inventory(a,p,1,'WASTE','Wrong sign','bad-sign'); raise exception 'Positive waste accepted'; exception when raise_exception then if sqlerrm<>'INVALID_INVENTORY_MOVEMENT_TYPE' then raise; end if; end;
+ begin perform public.adjust_inventory(a,p,-1,'PURCHASE','Wrong sign','bad-sign'); raise exception 'Negative purchase accepted'; exception when raise_exception then if sqlerrm<>'INVALID_INVENTORY_MOVEMENT_TYPE' then raise; end if; end;
+ for n in 1..105 loop perform public.adjust_inventory(a,p,0.001,'ADJUSTMENT','History pagination','history-page-'||n); end loop;
+ if jsonb_array_length(public.get_inventory_history('a0320000-0000-0000-0000-000000000041',26,100))<>8 then raise exception 'Older history unreachable'; end if;
+ raise notice 'VERIFIED PASS: sorted pagination, forged branch rejection, invalid precision/nonfinite/sign rejection and history beyond 100 movements';
+end $$;
+reset role;
 rollback;

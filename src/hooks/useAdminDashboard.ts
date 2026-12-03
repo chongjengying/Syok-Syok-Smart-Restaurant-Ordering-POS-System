@@ -12,7 +12,7 @@ export function useAdminDashboard(enabled = true) {
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const mounted = useRef(true);
-  const hasData = useRef(false);
+  const settledFilters = useRef<DashboardFilters | null>(null);
   const lastSnapshot = useRef<{ filters: DashboardFilters; loadedAt: number } | null>(null);
   const requestSequence = useRef(0);
   const realtimeTimer = useRef<number | undefined>(undefined);
@@ -24,23 +24,26 @@ export function useAdminDashboard(enabled = true) {
   const refresh = useCallback(async () => {
     if (!enabled) return;
     const requestId = ++requestSequence.current;
-    if (hasData.current) setIsRefreshing(true);
+    if (lastSnapshot.current?.filters === queryFilters) setIsRefreshing(true);
     else setIsLoading(true);
 
     try {
       const result = await getAdminDashboard(queryFilters);
       if (!mounted.current || requestId !== requestSequence.current) return;
+      settledFilters.current = queryFilters;
       if (result.error) {
         setError(result.error.message || 'Unable to load the dashboard.');
         return;
       }
       setData(result.data);
-      hasData.current = true;
       lastSnapshot.current = { filters: queryFilters, loadedAt: Date.now() };
       setLastUpdated(new Date());
       setError('');
     } catch (cause) {
-      if (mounted.current && requestId === requestSequence.current) setError(cause instanceof Error ? cause.message : 'Unable to load the dashboard.');
+      if (mounted.current && requestId === requestSequence.current) {
+        settledFilters.current = queryFilters;
+        setError(cause instanceof Error ? cause.message : 'Unable to load the dashboard.');
+      }
     } finally {
       if (mounted.current && requestId === requestSequence.current) {
         setIsLoading(false);
@@ -96,5 +99,21 @@ export function useAdminDashboard(enabled = true) {
 
   useEffect(() => () => window.clearTimeout(realtimeTimer.current), []);
 
-  return { data, filters, setFilter, setPreset, isLoading, isRefreshing, error, lastUpdated, refresh };
+  // A snapshot belongs to its query. Never pair another period's totals with
+  // the newly selected filters, including the render before the effect starts.
+  const matchesQuery = lastSnapshot.current?.filters === queryFilters;
+  const hasSettledQuery = settledFilters.current === queryFilters;
+  return {
+    data: matchesQuery ? data : null,
+    // Retain non-financial filter metadata so a pending query does not remove
+    // the branch selector or its other choices. Totals remain query-bound.
+    filterOptions: enabled ? data?.filterOptions : undefined,
+    filterAccess: enabled ? data?.access : undefined,
+    filters, setFilter, setPreset,
+    isLoading: enabled && (isLoading || (!matchesQuery && !hasSettledQuery)),
+    isRefreshing,
+    error: hasSettledQuery ? error : '',
+    lastUpdated: matchesQuery ? lastUpdated : null,
+    refresh,
+  };
 }

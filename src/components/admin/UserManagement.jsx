@@ -17,6 +17,7 @@ import {
   listBranches,
 } from "../../services/organization.service";
 import { getAssignableRoles } from "../../services/admin-permission.service";
+import AccessibleDialog from "./AccessibleDialog";
 import StaffDetailPage from './StaffDetailPage';
 import { staffPosStatus, hasStaffBranch, friendlyRole } from '../../shared/staffPresentation';
 
@@ -81,6 +82,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
       }
     }
   };
+  const dismissTemporaryPin = () => { setTemporaryPin(""); setPinRecipient(null); setCopyError(""); setCopied(false); };
   const openAccess = user => openDetail(user);
   const saveEdit = async (event) => {
     event.preventDefault();
@@ -362,7 +364,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
       )}
       </>}
       {creating && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/60 p-4">
+        <AccessibleDialog labelledBy="create-staff-title" onClose={() => { if (!state.busy) setCreating(false); }} className="max-w-2xl" panelClassName="rounded-2xl bg-white p-0 shadow-2xl" dismissOnBackdrop={false}>
           <form
             onSubmit={submit}
             className="my-8 w-full max-w-2xl rounded-2xl bg-white shadow-2xl"
@@ -370,12 +372,12 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
             <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5 sm:px-8">
               <div>
                 <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">Staff management</p>
-                <h2 className="mt-1 text-2xl font-black text-slate-950">Create Staff</h2>
+                <h2 id="create-staff-title" className="mt-1 text-2xl font-black text-slate-950">Create Staff</h2>
                 <p className="text-sm text-slate-500">
                   Set identity, branch access, and POS sign-in policy.
                 </p>
               </div>
-              <button type="button" onClick={() => setCreating(false)}>
+              <button type="button" aria-label="Close create staff" disabled={state.busy} onClick={() => setCreating(false)}>
                 <X />
               </button>
             </div>
@@ -423,10 +425,10 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </button>
             </div>
           </form>
-        </div>
+        </AccessibleDialog>
       )}
       {editing && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
+        <AccessibleDialog labelledBy="edit-staff-title" onClose={() => { if (!state.busy) setEditing(null); }} className="max-w-2xl" panelClassName="rounded-2xl bg-white p-0 shadow-2xl" dismissOnBackdrop={false}>
           <form
             onSubmit={saveEdit}
             className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
@@ -434,7 +436,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
             <div className="sticky top-0 z-10 flex items-start justify-between border-b border-slate-200 bg-white px-6 py-5 sm:px-8">
               <div>
                 <p className="font-mono text-xs font-bold uppercase tracking-wider text-slate-500">{editing.staff_code || editing.username || "—"}</p>
-                <h2 className="mt-1 text-2xl font-black text-slate-950">Edit Staff</h2>
+                <h2 id="edit-staff-title" className="mt-1 text-2xl font-black text-slate-950">Edit Staff</h2>
                 <p className="mt-1 text-sm text-slate-500">Update identity, assignment, and POS access settings.</p>
               </div>
               <button
@@ -446,7 +448,8 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </button>
             </div>
             <div className="space-y-7 px-6 py-6 sm:px-8">
-            <section><h3 className="text-sm font-black text-slate-950">1. Staff Information</h3><div className="mt-3 grid gap-4 sm:grid-cols-2"><label className="text-xs font-bold uppercase tracking-wide text-slate-600">Employee ID<input readOnly value={editing.staff_code || editing.username || ""} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm font-mono text-slate-600" /></label><label className="text-xs font-bold uppercase tracking-wide text-slate-600">Full Name *<input required value={editing.name || ""} onChange={(event) => setEditing({ ...editing, name: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label></div></section>
+            <section><h3 className="text-sm font-black text-slate-950">1. Staff Information</h3><div className="mt-3 grid gap-4 sm:grid-cols-2"><label className="text-xs font-bold uppercase tracking-wide text-slate-600">Employee ID<input readOnly value={editing.staff_code || editing.username || ""} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm font-mono text-slate-600" /></label><label className="text-xs font-bold uppercase tracking-wide text-slate-600">Full Name *<input required minLength={2} maxLength={150} value={editing.name || ""} onChange={(event) => setEditing({ ...editing, name: event.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-slate-500" /></label></div></section>
+            {state.error && <p role="alert" className="mx-6 mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{state.error}</p>}
             <section className="border-t border-slate-200 pt-6"><h3 className="text-sm font-black text-slate-950">2. Role & Assignment</h3><div className="mt-3 grid gap-4 sm:grid-cols-2"><label className="text-xs font-bold uppercase tracking-wide text-slate-600">Role *
               <select
                 value={editing.role_name}
@@ -512,17 +515,17 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </button>
             </div>
           </form>
-        </div>
+        </AccessibleDialog>
       )}
       {deactivating && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="temporary-pin-title" className="w-full max-w-md rounded-2xl bg-white p-6">
+        <AccessibleDialog labelledBy="deactivate-staff-title" onClose={() => { if (!state.busy) setDeactivating(null); }} className="max-w-md" panelClassName="rounded-2xl bg-white p-0 shadow-2xl" dismissOnBackdrop={false}>
+          <div className="w-full max-w-md rounded-2xl bg-white p-6">
             <div className="flex items-start justify-between">
               <div>
                 <p className="text-xs font-black uppercase tracking-wider text-red-600">
                   Deactivate staff
                 </p>
-                <h2 className="mt-1 text-xl font-black">
+                <h2 id="deactivate-staff-title" className="mt-1 text-xl font-black">
                   Deactivate {deactivating.name}?
                 </h2>
               </div>
@@ -556,17 +559,17 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </button>
             </div>
           </div>
-        </div>
+        </AccessibleDialog>
       )}
       {reactivating && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4">
+        <AccessibleDialog labelledBy="reactivate-staff-title" onClose={() => { if (!state.busy) setReactivating(null); }} className="max-w-md" panelClassName="rounded-2xl bg-white p-0 shadow-2xl" dismissOnBackdrop={false}>
           <div className="w-full max-w-md rounded-2xl bg-white p-6">
             <div className="flex items-start justify-between">
               <div>
                 <p className="text-xs font-black uppercase tracking-wider text-emerald-600">
                   Reactivate staff
                 </p>
-                <h2 className="mt-1 text-xl font-black">
+                <h2 id="reactivate-staff-title" className="mt-1 text-xl font-black">
                   Reactivate {reactivating.name}?
                 </h2>
               </div>
@@ -600,10 +603,10 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               </button>
             </div>
           </div>
-        </div>
+        </AccessibleDialog>
       )}
       {temporaryPin && (
-        <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 p-4">
+        <AccessibleDialog labelledBy="temporary-pin-title" onClose={() => { if (!state.busy) dismissTemporaryPin(); }} className="max-w-md" panelClassName="rounded-2xl bg-white p-0 shadow-2xl" dismissOnBackdrop={false}>
           <div className="w-full max-w-md rounded-2xl bg-white p-6">
             <div className="flex items-center gap-2 text-emerald-700">
               <Check size={18} />
@@ -647,7 +650,7 @@ export default function UserManagement({ canCreate = false, canEdit = false, can
               Done
             </button>
           </div>
-        </div>
+        </AccessibleDialog>
       )}
     </section>
   );

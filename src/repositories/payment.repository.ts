@@ -1,3 +1,4 @@
+import { supabase } from '../infrastructure/supabase/client';
 import { apiRequest } from '../infrastructure/supabase/functionsClient';
 import type { ApiResult, RequestOptions } from '../types/api';
 import type { DailySalesFilters, DailySalesRow, PaymentCapability, PaymentMethod, PaymentProvider, PaymentSummary, ProductSalesRow, SplitPaymentInput } from '../types/payment';
@@ -72,4 +73,23 @@ export function fetchReceipt(orderId: string, { signal }: RequestOptions = {}) {
 
 export function submitReceiptReprint(receiptId: string, reason: string) {
   return apiRequest('payments', { path: 'receipt/reprint', method: 'POST', body: { receiptId, reason, deviceContext: { source: 'admin-payments' } } }) as Promise<ApiResult<Record<string, unknown>>>;
+}
+
+// Use the existing permission-checked refund history RPC, including for custom
+// roles. Read every matching page and match the order ID exactly.
+export async function fetchOrderRefunds(orderId: string, orderNumber?: string) {
+  const rows = [];
+  for (let offset = 0; ; offset += 100) {
+    const result = await supabase.rpc('list_admin_refunds', {
+      p_search: orderNumber || null, p_status: 'COMPLETED', p_refund_type: null,
+      p_date_from: null, p_date_to: null, p_limit: 100, p_offset: offset,
+    });
+    if (result.error) return { data: null, error: result.error };
+    const page = result.data || [];
+    rows.push(...page.filter(row => row.order_id === orderId).map(row => ({
+      id: row.id, amount: row.amount,
+      refund_items: (row.items || []).map(item => ({ order_item_id: item.orderItemId, quantity: item.quantity })),
+    })));
+    if (page.length < 100) return { data: rows, error: null };
+  }
 }
