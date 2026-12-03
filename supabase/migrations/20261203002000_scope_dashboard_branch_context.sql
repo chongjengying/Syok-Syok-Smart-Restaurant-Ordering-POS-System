@@ -314,7 +314,7 @@ begin
     'alerts',alerts_json,'staffPerformance',staff_json,'recentActivities',activity_json,'filterOptions',filter_options_json
   );
 end;
-$function$
+$function$;
 
 
 commit;
